@@ -121,6 +121,15 @@ class KitSdk {
         onDisconnected: (code, info) {
           _connController.add('disconnected');
         },
+        onDataSyncFinish: (type, error) {
+          // SDK auto-syncs the conversation list after login (default dataSyncType).
+          if (error == null && (type & ChatDataSyncType.conversations) != 0) {
+            _reconcile();
+          }
+        },
+        onOfflineMessageSyncFinish: () {
+          _reconcile();
+        },
       ),
     );
 

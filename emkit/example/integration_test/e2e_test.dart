@@ -324,7 +324,10 @@ void main() {
           .clearConversationUnreadMessageCount(_botUser);
 
       // 记录时间戳
-      final msgText = 'msg ${Random().nextInt(99999)} alpha';
+      // Bot-sent text must be letters/spaces only: digits are rejected by the test
+      // app's content moderation (MODERATION_001).
+      final tag = List.generate(8, (_) => String.fromCharCode(97 + Random().nextInt(26))).join();
+      final msgText = 'emkit e five message $tag';
       final Completer<ChatMessage> receiveCompleter = Completer();
 
       ChatClient.getInstance.chatManager.addEventHandler(
