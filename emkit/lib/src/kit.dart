@@ -1,18 +1,21 @@
-import 'package:flutter/material.dart';
-
+import 'contact_data.dart';
 import 'contact_ops.dart';
 import 'fake_sdk.dart';
 import 'flow.dart';
-import 'flow_context.dart';
+import 'flow_event.dart';
 import 'intent.dart';
+import 'nav_adapter.dart';
 import 'op.dart';
 import 'pages/request_compose_page.dart';
 import 'pages/user_profile_page.dart';
+import 'session.dart';
 import 'step_result.dart';
+import 'package:flutter/material.dart';
 
-/// Kit 的操作实现注册表（类型擦除存储）。
+// ---- Op entry（类型擦除存储）----
+
 class _OpEntry {
-  Future<dynamic> Function(dynamic input, FlowContext ctx) impl;
+  Future<dynamic> Function(dynamic input) impl;
   final List<
       Future<dynamic> Function(
         dynamic input,
@@ -23,66 +26,143 @@ class _OpEntry {
   _OpEntry(this.impl);
 }
 
-/// emkit 的核心类。
-///
-/// 设计选择：通过 [navigatorKey] 操控宿主 Navigator（Navigator 1.0 push/pop）。
-/// 理由：Kit 在任意时刻（如异步流程步进时）均可推送页面，不依赖即时 BuildContext；
-/// 测试时只需将同一 key 传给 MaterialApp 即可。
+// ---- Kit 单例 ----
+
+/// emkit 核心单例。
+/// 使用 [Kit.instance] 访问；测试前调用 [configure] 重置状态并注入依赖。
 class Kit {
-  final GlobalKey<NavigatorState> navigatorKey;
-  final FakeSdk fakeSdk;
+  Kit._internal();
+  static final Kit instance = Kit._internal();
 
-  final IntentsRegistry intents = IntentsRegistry();
-  late final FlowsRegistry flows;
+  // 注入的依赖（configure 时设置）
+  late NavAdapter _adapter;
+  late FakeSdk _fakeSdk;
 
+  // 操作注册表
   final Map<String, _OpEntry> _entries = {};
 
+  // 意图注册表
+  final IntentsRegistry intents = IntentsRegistry();
 
-  Kit({required this.navigatorKey, required this.fakeSdk}) {
+  // 流程注册表
+  late FlowsRegistry flows;
+
+  // 会话表（sessionId → Session）
+  final Map<String, Session> _sessions = {};
+
+  // 流程事件监听器
+  final List<void Function(FlowEvent)> _flowListeners = [];
+
+  int _sessionCounter = 0;
+
+  // ---- 生命周期 ----
+
+  /// 测试前调用：注入依赖并重置所有状态。
+  void configure({required NavAdapter adapter, required FakeSdk fakeSdk}) {
+    _adapter = adapter;
+    _fakeSdk = fakeSdk;
+    _reset();
+  }
+
+  /// 清空所有状态并重新注册默认实现。
+  void _reset() {
+    _entries.clear();
+    _sessions.clear();
+    _flowListeners.clear();
+    _sessionCounter = 0;
+    intents.clear();
     flows = FlowsRegistry._(this);
     _init();
   }
+
+  /// 供测试调用（等同于 _reset，但是公开的）。
+  void reset() => _reset();
 
   void _init() {
     // 注册 contact.sendRequest 默认实现
     register<SendRequestInput, SendRequestOutput>(
       ContactOps.sendRequest,
-      (input, ctx) async {
+      (input) async {
         final requestId =
-            fakeSdk.sendFriendRequest(input.userId, reason: input.reason);
+            _fakeSdk.sendFriendRequest(input.userId, reason: input.reason);
         return SendRequestOutput(requestId: requestId);
       },
     );
 
     // 绑定 groupMember.tap → contact.add 流程
     intents.bind<GroupMemberPayload>(ContactIntents.groupMemberTap, (payload) {
-      final ctx = FlowContext({
-        'userId': payload.userId,
-        'groupId': payload.groupId,
-      });
-      // 异步触发，不 await（fire-and-forget）
-      flows.contactAdd.run(ctx);
+      _startContactAddFlow(payload);
     });
   }
 
-  // ---- Op 注册 & 运行 ----
+  // ---- 流程启动（内部）----
+
+  void _startContactAddFlow(GroupMemberPayload payload) {
+    final sessionId = 'session-${++_sessionCounter}';
+    final data = ContactAddData(groupId: payload.groupId, userId: payload.userId);
+    final session = Session(
+      sessionId: sessionId,
+      flowName: 'contact.add',
+      data: data,
+    );
+    _sessions[sessionId] = session;
+
+    flows.contactAdd.run(session).then((completed) {
+      _sessions.remove(sessionId);
+      _adapter.popUntilOrigin();
+      if (completed) {
+        _emitFlow(FlowEvent.completed(
+          flowName: 'contact.add',
+          sessionId: sessionId,
+          output: data,
+        ));
+      } else {
+        _emitFlow(FlowEvent.cancelled(
+          flowName: 'contact.add',
+          sessionId: sessionId,
+        ));
+      }
+    }).catchError((Object error) {
+      _sessions.remove(sessionId);
+      _adapter.popUntilOrigin();
+      _emitFlow(FlowEvent.failed(
+        flowName: 'contact.add',
+        sessionId: sessionId,
+        error: error,
+      ));
+    });
+  }
+
+  // ---- 流程事件 ----
+
+  void onFlowEvent(void Function(FlowEvent) listener) {
+    _flowListeners.add(listener);
+  }
+
+  void _emitFlow(FlowEvent event) {
+    for (final l in _flowListeners) {
+      l(event);
+    }
+  }
+
+  // ---- Op API ----
 
   void register<I, O>(
     Op<I, O> op,
-    Future<O> Function(I input, FlowContext ctx) impl,
+    Future<O> Function(I input) impl,
   ) {
     _entries[op.name] = _OpEntry(
-      (dynamic input, FlowContext ctx) => impl(input as I, ctx),
+      (dynamic input) => impl(input as I),
     );
   }
 
   void override<I, O>(
     Op<I, O> op,
-    Future<O> Function(I input, FlowContext ctx) impl,
+    Future<O> Function(I input) impl,
   ) {
     final entry = _entries[op.name];
     if (entry == null) throw StateError('Op ${op.name} not registered');
-    entry.impl = (dynamic input, FlowContext ctx) => impl(input as I, ctx);
+    entry.impl = (dynamic input) => impl(input as I);
   }
 
   void intercept<I, O>(
@@ -113,9 +193,7 @@ class Kit {
     if (entry == null) throw StateError('Op ${op.name} not registered');
 
     // 构建拦截器链：后注册的在最外层
-    Future<dynamic> Function(dynamic) execute = (dynamic i) =>
-        entry.impl(i, FlowContext());
-
+    Future<dynamic> Function(dynamic) execute = entry.impl;
     for (final interceptor in entry.interceptors.reversed) {
       final inner = execute;
       execute = (dynamic i) => interceptor(i, inner);
@@ -130,83 +208,71 @@ class Kit {
     return result as O;
   }
 
-  // ---- 内置步骤工厂 ----
+  // ---- 内置步骤工厂（核心代码不直接调用平台导航 API，通过 _adapter）----
 
-  /// 创建 userProfile 步骤（内置步骤库，默认不在流程中）。
-  FlowStep makeUserProfileStep() {
-    return FlowStep('userProfile', (ctx) async {
-      final result =
-          await navigatorKey.currentState!.push<StepResult<dynamic>?>(
-        MaterialPageRoute<StepResult<dynamic>>(
-          builder: (_) => UserProfilePage(ctx: ctx),
-        ),
-      );
-      return result ?? StepResult.back;
+  EmStep makeUserProfileStep() {
+    return EmStep('userProfile', (session) async {
+      final data = session.data as ContactAddData;
+      // push<bool>：ok 时页面 pop(true)，系统返回 pop(null)=back
+      return _adapter.push<bool>(UserProfilePage(userId: data.userId));
     });
   }
 
-  /// 创建 requestCompose 步骤（内置步骤库，默认不在流程中）。
-  /// ok 时把 reason 写入 ctx.data['reason']；back 时 ctx.data 已由页面内部更新（草稿保留）。
-  FlowStep makeRequestComposeStep() {
-    return FlowStep('requestCompose', (ctx) async {
-      final result =
-          await navigatorKey.currentState!.push<StepResult<dynamic>?>(
-        MaterialPageRoute<StepResult<dynamic>>(
-          builder: (_) => RequestComposePage(ctx: ctx),
+  EmStep makeRequestComposeStep() {
+    return EmStep('requestCompose', (session) async {
+      final data = session.data as ContactAddData;
+      final result = await _adapter.push<String>(
+        RequestComposePage(
+          initialReason: data.reason,
+          onDraftChange: (r) => data.reason = r,
         ),
       );
-      final sr = result ?? StepResult.back;
-      if (sr.isOk) {
-        ctx.data['reason'] = sr.value as String?;
+      if (result.isOk) {
+        data.reason = result.value;
       }
-      return sr;
+      return result;
     });
   }
 
-  /// 宿主页面作为步骤：推入 [page] 并等待结果。
-  /// 宿主页面通过 [complete] 回调返回结果；直接关闭视为 back。
+  /// 宿主页面作为步骤：通过适配器推入页面，宿主调用 [complete] 返回结果。
   Future<StepResult<T>> presentForResult<T>(
     Widget Function(void Function(T) complete) builder,
   ) async {
-    final result = await navigatorKey.currentState!.push<T?>(
-      MaterialPageRoute<T?>(
-        builder: (context) {
-          return builder((value) => Navigator.of(context).pop(value));
-        },
+    return _adapter.push<T>(
+      Builder(
+        builder: (context) =>
+            builder((value) => Navigator.of(context).pop(value)),
       ),
     );
-    if (result == null) return StepResult.back;
-    return StepResult.ok(result);
   }
+
+  // ---- 会话查询（供测试和宿主调试）----
+
+  Map<String, Session> get sessions => Map.unmodifiable(_sessions);
 }
 
-/// 流程注册表，当前仅含 contactAdd。
+// ---- 流程注册表 ----
+
 class FlowsRegistry {
   final Kit _kit;
-  late OpFlow _contactAdd;
+  late EmFlow _contactAdd;
 
   FlowsRegistry._(this._kit) {
     _contactAdd = _buildContactAddFlow();
   }
 
-  OpFlow get contactAdd => _contactAdd;
+  EmFlow get contactAdd => _contactAdd;
 
-  OpFlow _buildContactAddFlow() {
-    final flow = OpFlow();
-    // 默认只有 send 步骤（非 UI）
-    flow.addStep(
-      FlowStep('send', (ctx) async {
-        final result = await _kit.run<SendRequestInput, SendRequestOutput>(
-          ContactOps.sendRequest,
-          SendRequestInput(
-            userId: ctx.data['userId'] as String,
-            reason: ctx.data['reason'] as String?,
-          ),
-        );
-        ctx.data['requestId'] = result.requestId;
-        return StepResult.ok(result);
-      }),
-    );
+  EmFlow _buildContactAddFlow() {
+    final flow = EmFlow();
+    flow.addStep(EmStep('send', (session) async {
+      final data = session.data as ContactAddData;
+      final result = await _kit.run<SendRequestInput, SendRequestOutput>(
+        ContactOps.sendRequest,
+        SendRequestInput(userId: data.userId, reason: data.reason),
+      );
+      return StepResult.ok(result);
+    }));
     return flow;
   }
 }

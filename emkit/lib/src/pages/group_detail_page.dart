@@ -5,6 +5,7 @@ import '../contact_ops.dart';
 import '../intent.dart';
 
 /// 群详情页：有一个成员按钮，点击时 emit groupMember.tap。
+/// 使用 Kit.instance 单例（也可通过构造函数接收以便测试）。
 class GroupDetailPage extends StatelessWidget {
   final Kit kit;
   final String groupId;

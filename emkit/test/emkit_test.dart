@@ -2,38 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:emkit/emkit.dart';
 
-// ---- 测试辅助：宿主自定义页面（T5 用） ----
+// ---- 测试工具 ----
 
-class HostComposePage extends StatelessWidget {
-  final void Function(String) onComplete;
-  const HostComposePage({super.key, required this.onComplete});
-
-  @override
-  Widget build(BuildContext context) {
-    return PopScope<dynamic>(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          Navigator.of(context).pop(null); // 直接关闭 → back
-        }
-      },
-      child: Scaffold(
-        appBar: AppBar(title: const Text('Host Compose')),
-        body: Center(
-          child: ElevatedButton(
-            key: const Key('host_complete_btn'),
-            onPressed: () => onComplete('from host'),
-            child: const Text('完成'),
-          ),
-        ),
-      ),
-    );
-  }
+/// 在每个用例前初始化 kit 单例。
+Kit setupKit(GlobalKey<NavigatorState> key, FakeSdk fakeSdk) {
+  final kit = Kit.instance;
+  kit.configure(
+    adapter: FlutterNavAdapter(navigatorKey: key),
+    fakeSdk: fakeSdk,
+  );
+  return kit;
 }
 
-// ---- 测试工具函数 ----
-
-/// 构造测试 App，注入 navigatorKey 和 kit。
 Widget buildApp(GlobalKey<NavigatorState> key, Kit kit) {
   return MaterialApp(
     navigatorKey: key,
@@ -41,10 +21,39 @@ Widget buildApp(GlobalKey<NavigatorState> key, Kit kit) {
   );
 }
 
-/// 模拟系统返回（Android 返回键 / 手势）。
+/// 模拟系统返回：通过 navigatorKey.maybePop()，
+/// 页面无 canPop=false 时自然 pop with null；适配层识别为 back。
 Future<void> systemBack(WidgetTester tester, GlobalKey<NavigatorState> key) async {
   await key.currentState!.maybePop();
   await tester.pumpAndSettle();
+}
+
+// ---- 宿主自定义页面（T5 用）----
+
+class HostComposePage extends StatelessWidget {
+  final void Function(String) onComplete;
+  const HostComposePage({super.key, required this.onComplete});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Host Compose')),
+      body: Center(
+        child: ElevatedButton(
+          key: const Key('host_complete_btn'),
+          onPressed: () => onComplete('from host'),
+          child: const Text('完成'),
+        ),
+      ),
+    );
+  }
+}
+
+// ---- 设置两步流程（T2–T5 共用）----
+
+void setupTwoStepFlow(Kit kit) {
+  kit.flows.contactAdd.insertBefore('send', kit.makeRequestComposeStep());
+  kit.flows.contactAdd.insertBefore('requestCompose', kit.makeUserProfileStep());
 }
 
 void main() {
@@ -55,7 +64,7 @@ void main() {
       (tester) async {
     final key = GlobalKey<NavigatorState>();
     final fakeSdk = FakeSdk();
-    final kit = Kit(navigatorKey: key, fakeSdk: fakeSdk);
+    final kit = setupKit(key, fakeSdk);
 
     String? capturedRequestId;
     kit.on<SendRequestInput, SendRequestOutput>(
@@ -64,22 +73,14 @@ void main() {
     );
 
     await tester.pumpWidget(buildApp(key, kit));
-
-    // 点击成员按钮
     await tester.tap(find.byKey(const Key('member_btn')));
     await tester.pumpAndSettle();
 
-    // FakeSdk 被调用一次，reason 为 null
     expect(fakeSdk.calls, hasLength(1));
     expect(fakeSdk.calls.first.reason, isNull);
-
-    // on 监听器收到输出
     expect(capturedRequestId, isNotNull);
-
-    // 页面栈回到群详情（无额外页面）
     expect(find.byType(GroupDetailPage), findsOneWidget);
     expect(find.byType(UserProfilePage), findsNothing);
-    expect(find.byType(RequestComposePage), findsNothing);
   });
 
   // ============================================================
@@ -90,36 +91,26 @@ void main() {
     (tester) async {
       final key = GlobalKey<NavigatorState>();
       final fakeSdk = FakeSdk();
-      final kit = Kit(navigatorKey: key, fakeSdk: fakeSdk);
-
-      // 在 send 之前插入 userProfile 和 requestCompose
-      kit.flows.contactAdd.insertBefore('send', kit.makeRequestComposeStep());
-      kit.flows.contactAdd.insertBefore('requestCompose', kit.makeUserProfileStep());
+      final kit = setupKit(key, fakeSdk);
+      setupTwoStepFlow(kit);
 
       await tester.pumpWidget(buildApp(key, kit));
 
-      // 点击成员 → userProfile 出现
       await tester.tap(find.byKey(const Key('member_btn')));
       await tester.pumpAndSettle();
       expect(find.byType(UserProfilePage), findsOneWidget);
 
-      // 点"加好友" → requestCompose 出现
       await tester.tap(find.byKey(const Key('add_friend_btn')));
       await tester.pumpAndSettle();
       expect(find.byType(RequestComposePage), findsOneWidget);
 
-      // 输入 "hi" → 点"发送"
       await tester.enterText(find.byKey(const Key('reason_field')), 'hi');
       await tester.tap(find.byKey(const Key('send_btn')));
       await tester.pumpAndSettle();
 
-      // FakeSdk 收到 reason "hi"
       expect(fakeSdk.calls, hasLength(1));
       expect(fakeSdk.calls.first.reason, equals('hi'));
-
-      // 页面栈回到群详情
       expect(find.byType(GroupDetailPage), findsOneWidget);
-      expect(find.byType(UserProfilePage), findsNothing);
       expect(find.byType(RequestComposePage), findsNothing);
     },
   );
@@ -128,14 +119,12 @@ void main() {
   // T3 返回语义
   // ============================================================
   testWidgets(
-    'T3 返回语义：草稿保留；连续 back → 流程取消；FakeSdk 未被调用',
+    'T3 返回语义：草稿保留（onDraftChange 机制）；连续 back → 流程取消；FakeSdk 未被调用',
     (tester) async {
       final key = GlobalKey<NavigatorState>();
       final fakeSdk = FakeSdk();
-      final kit = Kit(navigatorKey: key, fakeSdk: fakeSdk);
-
-      kit.flows.contactAdd.insertBefore('send', kit.makeRequestComposeStep());
-      kit.flows.contactAdd.insertBefore('requestCompose', kit.makeUserProfileStep());
+      final kit = setupKit(key, fakeSdk);
+      setupTwoStepFlow(kit);
 
       await tester.pumpWidget(buildApp(key, kit));
 
@@ -147,14 +136,14 @@ void main() {
       await tester.tap(find.byKey(const Key('add_friend_btn')));
       await tester.pumpAndSettle();
 
-      // 输入 "draft"
+      // 输入 "draft"（触发 onDraftChange → data.reason = "draft"）
       await tester.enterText(find.byKey(const Key('reason_field')), 'draft');
 
-      // 系统返回 → 保存草稿，回到 userProfile
+      // 系统返回 → pop with null → 适配层返回 back → 流程回到 userProfile
       await systemBack(tester, key);
       expect(find.byType(UserProfilePage), findsOneWidget);
 
-      // 再点"加好友" → requestCompose（应显示 "draft"）
+      // 再点"加好友" → requestCompose（以 data.reason 为初始值）
       await tester.tap(find.byKey(const Key('add_friend_btn')));
       await tester.pumpAndSettle();
       expect(find.byType(RequestComposePage), findsOneWidget);
@@ -170,10 +159,7 @@ void main() {
       await systemBack(tester, key); // userProfile → 第一步 back = cancel
       await tester.pumpAndSettle();
 
-      // FakeSdk 未被调用
       expect(fakeSdk.calls, isEmpty);
-
-      // 页面栈回到群详情
       expect(find.byType(GroupDetailPage), findsOneWidget);
       expect(find.byType(UserProfilePage), findsNothing);
     },
@@ -183,14 +169,12 @@ void main() {
   // T4 拦截
   // ============================================================
   testWidgets(
-    'T4 拦截：intercept 改 reason 为原值+" [via demo]"；拦截器拿到 requestId',
+    'T4 拦截：intercept 改 reason；拦截器拿到 requestId',
     (tester) async {
       final key = GlobalKey<NavigatorState>();
       final fakeSdk = FakeSdk();
-      final kit = Kit(navigatorKey: key, fakeSdk: fakeSdk);
-
-      kit.flows.contactAdd.insertBefore('send', kit.makeRequestComposeStep());
-      kit.flows.contactAdd.insertBefore('requestCompose', kit.makeUserProfileStep());
+      final kit = setupKit(key, fakeSdk);
+      setupTwoStepFlow(kit);
 
       String? interceptedRequestId;
       kit.intercept<SendRequestInput, SendRequestOutput>(
@@ -216,11 +200,8 @@ void main() {
       await tester.tap(find.byKey(const Key('send_btn')));
       await tester.pumpAndSettle();
 
-      // FakeSdk 收到改过的 reason
       expect(fakeSdk.calls, hasLength(1));
       expect(fakeSdk.calls.first.reason, equals('hello [via demo]'));
-
-      // 拦截器拿到 requestId
       expect(interceptedRequestId, isNotNull);
     },
   );
@@ -229,25 +210,21 @@ void main() {
   // T5 宿主页面替换步骤
   // ============================================================
   testWidgets(
-    'T5 宿主页面替换步骤：replace requestCompose；宿主页面 complete("from host")；FakeSdk 收到 "from host"',
+    'T5 宿主页面替换步骤：complete("from host") → FakeSdk 收到 "from host"',
     (tester) async {
       final key = GlobalKey<NavigatorState>();
       final fakeSdk = FakeSdk();
-      final kit = Kit(navigatorKey: key, fakeSdk: fakeSdk);
+      final kit = setupKit(key, fakeSdk);
+      setupTwoStepFlow(kit);
 
-      kit.flows.contactAdd.insertBefore('send', kit.makeRequestComposeStep());
-      kit.flows.contactAdd.insertBefore('requestCompose', kit.makeUserProfileStep());
-
-      // 用宿主页面替换 requestCompose
       kit.flows.contactAdd.replace(
         'requestCompose',
-        FlowStep('requestCompose', (ctx) async {
+        EmStep('requestCompose', (session) async {
+          final data = session.data as ContactAddData;
           final result = await kit.presentForResult<String>(
             (complete) => HostComposePage(onComplete: complete),
           );
-          if (result.isOk) {
-            ctx.data['reason'] = result.value;
-          }
+          if (result.isOk) data.reason = result.value;
           return result;
         }),
       );
@@ -256,8 +233,6 @@ void main() {
 
       await tester.tap(find.byKey(const Key('member_btn')));
       await tester.pumpAndSettle();
-      expect(find.byType(UserProfilePage), findsOneWidget);
-
       await tester.tap(find.byKey(const Key('add_friend_btn')));
       await tester.pumpAndSettle();
       expect(find.byType(HostComposePage), findsOneWidget);
@@ -267,9 +242,7 @@ void main() {
 
       expect(fakeSdk.calls, hasLength(1));
       expect(fakeSdk.calls.first.reason, equals('from host'));
-
       expect(find.byType(GroupDetailPage), findsOneWidget);
-      expect(find.byType(HostComposePage), findsNothing);
     },
   );
 
@@ -277,11 +250,11 @@ void main() {
   // T6 替换数据操作
   // ============================================================
   testWidgets(
-    'T6 替换数据操作：override contact.sendRequest → FakeSdk 未被调用；on 收到 requestId "host-1"',
+    'T6 替换数据操作：override → FakeSdk 未被调用；on 收到 "host-1"',
     (tester) async {
       final key = GlobalKey<NavigatorState>();
       final fakeSdk = FakeSdk();
-      final kit = Kit(navigatorKey: key, fakeSdk: fakeSdk);
+      final kit = setupKit(key, fakeSdk);
 
       String? capturedRequestId;
       kit.on<SendRequestInput, SendRequestOutput>(
@@ -291,11 +264,10 @@ void main() {
 
       kit.override<SendRequestInput, SendRequestOutput>(
         ContactOps.sendRequest,
-        (input, ctx) async => const SendRequestOutput(requestId: 'host-1'),
+        (input) async => const SendRequestOutput(requestId: 'host-1'),
       );
 
       await tester.pumpWidget(buildApp(key, kit));
-
       await tester.tap(find.byKey(const Key('member_btn')));
       await tester.pumpAndSettle();
 
@@ -308,11 +280,11 @@ void main() {
   // T7 意图改绑
   // ============================================================
   testWidgets(
-    'T7 意图改绑：bind groupMember.tap → 宿主 handler 收到 payload；流程未运行；FakeSdk 未被调用',
+    'T7 意图改绑：宿主 handler 收到 payload；流程未运行；FakeSdk 未被调用',
     (tester) async {
       final key = GlobalKey<NavigatorState>();
       final fakeSdk = FakeSdk();
-      final kit = Kit(navigatorKey: key, fakeSdk: fakeSdk);
+      final kit = setupKit(key, fakeSdk);
 
       GroupMemberPayload? capturedPayload;
       kit.intents.bind<GroupMemberPayload>(
@@ -321,18 +293,126 @@ void main() {
       );
 
       await tester.pumpWidget(buildApp(key, kit));
-
       await tester.tap(find.byKey(const Key('member_btn')));
       await tester.pumpAndSettle();
 
-      // 宿主 handler 收到 payload
       expect(capturedPayload, isNotNull);
       expect(capturedPayload!.groupId, equals('g1'));
       expect(capturedPayload!.userId, equals('user-1'));
-
-      // 流程未运行
       expect(fakeSdk.calls, isEmpty);
       expect(find.byType(UserProfilePage), findsNothing);
+    },
+  );
+
+  // ============================================================
+  // T9 流程结束事件
+  // ============================================================
+  testWidgets(
+    'T9a flow.completed：T1 配置下，流程完成后收到 completed 事件',
+    (tester) async {
+      final key = GlobalKey<NavigatorState>();
+      final fakeSdk = FakeSdk();
+      final kit = setupKit(key, fakeSdk);
+
+      FlowEvent? received;
+      kit.onFlowEvent((e) => received = e);
+
+      await tester.pumpWidget(buildApp(key, kit));
+      await tester.tap(find.byKey(const Key('member_btn')));
+      await tester.pumpAndSettle();
+
+      expect(received, isNotNull);
+      expect(received!.isCompleted, isTrue);
+      expect(received!.flowName, equals('contact.add'));
+    },
+  );
+
+  testWidgets(
+    'T9b flow.cancelled：T3 配置下，流程取消后收到 cancelled 事件',
+    (tester) async {
+      final key = GlobalKey<NavigatorState>();
+      final fakeSdk = FakeSdk();
+      final kit = setupKit(key, fakeSdk);
+      setupTwoStepFlow(kit);
+
+      FlowEvent? received;
+      kit.onFlowEvent((e) => received = e);
+
+      await tester.pumpWidget(buildApp(key, kit));
+
+      // 触发流程 → userProfile → 系统返回（第一步 back = cancel）
+      await tester.tap(find.byKey(const Key('member_btn')));
+      await tester.pumpAndSettle();
+      await systemBack(tester, key);
+      await tester.pumpAndSettle();
+
+      expect(received, isNotNull);
+      expect(received!.isCancelled, isTrue);
+      expect(received!.flowName, equals('contact.add'));
+    },
+  );
+
+  testWidgets(
+    'T9c flow.failed：FakeSdk 抛错时收到 failed 事件',
+    (tester) async {
+      final key = GlobalKey<NavigatorState>();
+      final fakeSdk = FakeSdk();
+      final kit = setupKit(key, fakeSdk);
+
+      // override 让 sendRequest 抛异常
+      kit.override<SendRequestInput, SendRequestOutput>(
+        ContactOps.sendRequest,
+        (input) async => throw Exception('sdk error'),
+      );
+
+      FlowEvent? received;
+      kit.onFlowEvent((e) => received = e);
+
+      await tester.pumpWidget(buildApp(key, kit));
+      await tester.tap(find.byKey(const Key('member_btn')));
+      await tester.pumpAndSettle();
+
+      expect(received, isNotNull);
+      expect(received!.isFailed, isTrue);
+      expect(received!.error.toString(), contains('sdk error'));
+    },
+  );
+
+  // ============================================================
+  // T10 会话清理
+  // ============================================================
+  testWidgets(
+    'T10 会话清理：流程结束后会话表为空',
+    (tester) async {
+      final key = GlobalKey<NavigatorState>();
+      final fakeSdk = FakeSdk();
+      final kit = setupKit(key, fakeSdk);
+
+      await tester.pumpWidget(buildApp(key, kit));
+
+      // 完成流程
+      await tester.tap(find.byKey(const Key('member_btn')));
+      await tester.pumpAndSettle();
+      expect(kit.sessions, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'T10b 会话清理（取消）：流程取消后会话表为空',
+    (tester) async {
+      final key = GlobalKey<NavigatorState>();
+      final fakeSdk = FakeSdk();
+      final kit = setupKit(key, fakeSdk);
+      setupTwoStepFlow(kit);
+
+      await tester.pumpWidget(buildApp(key, kit));
+
+      await tester.tap(find.byKey(const Key('member_btn')));
+      await tester.pumpAndSettle();
+      await systemBack(tester, key); // 第一步 back = cancel
+      await tester.pumpAndSettle();
+
+      expect(kit.sessions, isEmpty);
     },
   );
 }

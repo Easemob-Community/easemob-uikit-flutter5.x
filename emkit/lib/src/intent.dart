@@ -17,6 +17,8 @@ class Intent<P> {
 class IntentsRegistry {
   final Map<String, void Function(dynamic)> _handlers = {};
 
+  void clear() => _handlers.clear();
+
   void bind<P>(Intent<P> intent, void Function(P payload) handler) {
     _handlers[intent.name] = (dynamic p) => handler(p as P);
   }

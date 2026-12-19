@@ -1,37 +1,35 @@
-import 'flow_context.dart';
+import 'session.dart';
 import 'step_result.dart';
 
-typedef StepFn = Future<StepResult<dynamic>> Function(FlowContext ctx);
+typedef EmStepFn = Future<StepResult<dynamic>> Function(Session session);
 
-/// 流程中的一个步骤，id 唯一，fn 执行步骤逻辑。
-class FlowStep {
+/// 流程中的一个步骤，id 唯一。
+class EmStep {
   final String id;
-  final StepFn fn;
+  final EmStepFn fn;
 
-  FlowStep(this.id, this.fn);
+  EmStep(this.id, this.fn);
 }
 
-/// 可编辑的步骤流程。（命名为 OpFlow 以避免与 Flutter Widget Flow 冲突）
-class OpFlow {
-  final List<FlowStep> _steps = [];
+/// 可编辑的步骤流程。
+/// 命名为 EmFlow 以避免与 Flutter Widget 库的 Flow 组件冲突。
+class EmFlow {
+  final List<EmStep> _steps = [];
 
-  List<FlowStep> get steps => List.unmodifiable(_steps);
+  List<EmStep> get steps => List.unmodifiable(_steps);
 
-  void addStep(FlowStep step) => _steps.add(step);
+  void addStep(EmStep step) => _steps.add(step);
 
-  void insertBefore(String stepId, FlowStep step) {
-    final idx = _indexOf(stepId);
-    _steps.insert(idx, step);
+  void insertBefore(String stepId, EmStep step) {
+    _steps.insert(_indexOf(stepId), step);
   }
 
-  void insertAfter(String stepId, FlowStep step) {
-    final idx = _indexOf(stepId);
-    _steps.insert(idx + 1, step);
+  void insertAfter(String stepId, EmStep step) {
+    _steps.insert(_indexOf(stepId) + 1, step);
   }
 
-  void replace(String stepId, FlowStep step) {
-    final idx = _indexOf(stepId);
-    _steps[idx] = step;
+  void replace(String stepId, EmStep step) {
+    _steps[_indexOf(stepId)] = step;
   }
 
   void remove(String stepId) {
@@ -47,10 +45,12 @@ class OpFlow {
   }
 
   /// 运行流程，返回 true=完成，false=取消。
-  Future<bool> run(FlowContext ctx) async {
+  /// session.stepIndex 随步骤进退实时更新。
+  Future<bool> run(Session session) async {
     int index = 0;
     while (index >= 0 && index < _steps.length) {
-      final result = await _steps[index].fn(ctx);
+      session.stepIndex = index;
+      final result = await _steps[index].fn(session);
       if (result.isOk) {
         index++;
       } else if (result.isBack) {
@@ -60,6 +60,6 @@ class OpFlow {
         return false; // cancel
       }
     }
-    return index >= _steps.length; // completed all steps
+    return index >= _steps.length;
   }
 }
