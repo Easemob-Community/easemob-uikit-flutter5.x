@@ -1,0 +1,24 @@
+name: example
+description: "emkit spike example app for v4 real SDK e2e"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.9.2
+
+dependencies:
+  flutter:
+    sdk: flutter
+  emkit:
+    path: ..
+  im_flutter_sdk: ^5.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  integration_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

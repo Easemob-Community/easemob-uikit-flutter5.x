@@ -10,6 +10,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  im_flutter_sdk: ^5.1.0
 
 dev_dependencies:
   flutter_test:

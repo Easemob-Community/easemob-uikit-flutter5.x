@@ -1,4 +1,4 @@
-/// emkit - Easemob UIKit 扩展机制验证包（spike v2）
+/// emkit - Easemob UIKit 扩展机制验证包（spike v4：真实 SDK 数据层）
 library emkit;
 
 export 'src/op.dart';
@@ -15,3 +15,7 @@ export 'src/contact_ops.dart';
 export 'src/pages/group_detail_page.dart';
 export 'src/pages/user_profile_page.dart';
 export 'src/pages/request_compose_page.dart';
+// v4：真实 SDK 数据层
+export 'src/catalog/models.dart';
+export 'src/data_layer.dart';
+export 'src/kit_sdk.dart';
