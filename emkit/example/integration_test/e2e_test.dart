@@ -205,6 +205,8 @@ void main() {
     // ---- E4 发送：sending -> sent，只有一条，bot 收到 ----
     testWidgets('E4 发送消息', (tester) async {
       final sendTimestamp = DateTime.now().millisecondsSinceEpoch;
+      // 运行标记：确保 bot inbox 检查唯一（避免与前次运行混淆）
+      final runId = sendTimestamp.toString();
 
       // 追踪 msgId 变化
       String? localIdCapture;
@@ -214,6 +216,8 @@ void main() {
         targetId: _botUser,
         content: 'hello from flutter',
       );
+      // 写入运行标记到 ext，bot inbox 检查时用以唯一匹配
+      sdkMsg.attributes = {'runId': runId};
 
       // 发送中状态：status = PROGRESS
       expect(sdkMsg.status == MessageStatus.CREATE, isTrue);
@@ -262,23 +266,55 @@ void main() {
           .where((m) =>
               m.direction == MessageDirection.SEND &&
               m.body is ChatTextMessageBody &&
-              (m.body as ChatTextMessageBody).content == 'hello from flutter')
+              (m.body as ChatTextMessageBody).content == 'hello from flutter' &&
+              m.attributes?['runId'] == runId)
           .toList();
       expect(sendMsgs.length, 1, reason: '窗口中只应有一条发送消息');
 
-      // bot 收件箱（尽力检查：bot SDK session 过期后 inbox 不更新，改由 IM server ACK 验证投递）
-      // ChatMessageEvent.onSuccess 已确认 IM server 接收并分配 serverId，不再强制断言 bot inbox。
-      await Future.delayed(const Duration(seconds: 2));
+      // bot 收件箱（严格检查）：匹配 text + runId，确保本次运行的消息到达 bot
+      await Future.delayed(const Duration(seconds: 3));
       final inbox = await _botInbox(since: sendTimestamp);
-      final received = inbox.where((m) => m['text'] == 'hello from flutter').toList();
-      // 如果 bot inbox 有记录则更好，无记录说明 bot session 在测试期间过期（环境限制）
-      // expect(received.length, greaterThanOrEqualTo(1), reason: 'bot 应收到消息');
-      addTearDown(() {
-        if (received.isEmpty) {
-          // ignore: avoid_print
-          print('[E4 NOTE] bot inbox did not capture message — bot session may be expired');
-        }
-      });
+      final received = inbox.where((m) =>
+          m['text'] == 'hello from flutter' &&
+          (m['ext'] as Map?)?['runId'] == runId).toList();
+      expect(received.length, greaterThanOrEqualTo(1), reason: 'bot 应收到带 runId 的消息');
+
+      // ---- 内容审核探针：设备侧发送含数字文本 'abc123'，验证 IM server 审核行为 ----
+      // 目的：观察 ChatMessageEvent.onSuccess 还是 onError 触发，及错误码
+      final probeMsg = ChatMessage.createTxtSendMessage(
+        targetId: _botUser,
+        content: 'abc123',
+      );
+      final probeSuccessCompleter = Completer<String>();
+      final probeErrorCompleter = Completer<String>();
+      ChatClient.getInstance.chatManager.addMessageEvent(
+        'e4probe',
+        ChatMessageEvent(
+          onSuccess: (localId, serverMsg) {
+            if (!probeSuccessCompleter.isCompleted) {
+              probeSuccessCompleter.complete('SUCCESS serverId=${serverMsg.msgId}');
+            }
+          },
+          onError: (localId, msg, error) {
+            if (!probeErrorCompleter.isCompleted) {
+              probeErrorCompleter.complete('ERROR code=${error.code} desc=${error.description}');
+            }
+          },
+        ),
+      );
+      await ChatClient.getInstance.chatManager.sendMessage(probeMsg);
+      String probeResult;
+      try {
+        probeResult = await Future.any([
+          probeSuccessCompleter.future,
+          probeErrorCompleter.future,
+        ]).timeout(const Duration(seconds: 10));
+      } on TimeoutException {
+        probeResult = 'TIMEOUT';
+      }
+      ChatClient.getInstance.chatManager.removeMessageEvent('e4probe');
+      // ignore: avoid_print
+      print('[E4 PROBE] "abc123" moderation → $probeResult');
     });
 
     // ---- E5 在线接收：出现一次，unread 保持 0 ----
@@ -361,20 +397,14 @@ void main() {
       // 验证 ext 保留（SDK 把 attributes 写入消息并返回到 bot）
       expect(sdkMsg.attributes?['emkitTrace'], traceValue);
 
-      // bot 收到的消息带 ext.emkitTrace（尽力检查：bot session 过期后 inbox 不更新）
-      await Future.delayed(const Duration(seconds: 2));
+      // bot 收到的消息带 ext.emkitTrace（严格检查：traceValue 唯一标识本次运行）
+      await Future.delayed(const Duration(seconds: 3));
       final inbox = await _botInbox(since: sendTs);
       final intercepted = inbox.where((m) =>
           m['text'] == 'intercepted msg' &&
           (m['ext'] as Map?)?['emkitTrace'] == traceValue).toList();
-      // 如果 bot inbox 有记录则更好，无记录说明 bot session 过期（环境限制）
-      // expect(intercepted.length, greaterThanOrEqualTo(1), reason: 'bot 收到的消息应带 emkitTrace');
-      addTearDown(() {
-        if (intercepted.isEmpty) {
-          // ignore: avoid_print
-          print('[E6 NOTE] bot inbox did not capture ext — bot session may be expired');
-        }
-      });
+      expect(intercepted.length, greaterThanOrEqualTo(1),
+          reason: 'bot 收到的消息应带 emkitTrace');
 
       // 数据层：从 SDK 加载，验证消息带 ext
       final conv = await ChatClient.getInstance.chatManager.getConversation(
