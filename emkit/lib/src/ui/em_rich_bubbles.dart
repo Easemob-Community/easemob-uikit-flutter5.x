@@ -14,12 +14,26 @@ bool _hasValidLocalFile(String? localPath) {
   return File(localPath).existsSync();
 }
 
-/// 纯净圆角图片气泡（无外层绿/白框，按原始宽高比自适应展示）。
+/// 按 messageId 或 localId 从进度表中读取当前消息的百分比（0..100）。
+int? _lookupProgress(Map<String, int> progressMap, Message message) {
+  final byId = progressMap[message.messageId];
+  if (byId != null) return byId;
+  final localId = message.localId;
+  if (localId.isNotEmpty) {
+    return progressMap[localId];
+  }
+  return null;
+}
+
+/// 纯净圆角图片气泡（无外层绿/白框，按原始宽高比自适应展示，支持发送上传与接收下载实时进度遮罩）。
 class EmImageBubble extends StatelessWidget {
   /// 当前图片消息模型
   final Message message;
 
-  const EmImageBubble({super.key, required this.message});
+  /// Kit 实例（可选，默认使用 EmKit.instance 监听上传/下载进度）
+  final EmKit? kit;
+
+  const EmImageBubble({super.key, required this.message, this.kit});
 
   /// 根据图片原始宽高计算合理的展示尺寸（限制在 100~210 区间内）
   Size _resolveDisplaySize(Attachment? att) {
@@ -101,28 +115,98 @@ class EmImageBubble extends StatelessWidget {
       );
     }
 
-    // 纯净圆角卡片 + 极细描边防止白底图片融入聊天背景
-    return Container(
-      key: Key('em_image_bubble_${message.messageId}'),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: EmColors.line, width: 0.6),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(11.4),
-        child: imageWidget,
-      ),
+    final resolvedKit = kit ?? EmKit.instance;
+
+    // 纯净圆角卡片 + 极细描边防止白底图片融入聊天背景；同时监听上传/下载实时进度
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        resolvedKit.attachmentUploadProgress,
+        resolvedKit.attachmentDownloadProgress,
+      ]),
+      builder: (context, _) {
+        final uploadPct =
+            _lookupProgress(resolvedKit.attachmentUploadProgress.value, message);
+        final downloadPct = _lookupProgress(
+          resolvedKit.attachmentDownloadProgress.value,
+          message,
+        );
+        final activePct = uploadPct ?? downloadPct;
+        final progressLabel = uploadPct != null
+            ? '上传中 ${uploadPct.clamp(0, 100)}%'
+            : (downloadPct != null
+                ? '下载中 ${downloadPct.clamp(0, 100)}%'
+                : null);
+
+        return Container(
+          key: Key('em_image_bubble_${message.messageId}'),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: EmColors.line, width: 0.6),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(11.4),
+            child: SizedBox(
+              width: size.width,
+              height: size.height,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  imageWidget,
+                  // 上传或下载进行中时叠加半透明深色进度浮层
+                  if (activePct != null && progressLabel != null)
+                    Container(
+                      key: Key('em_image_progress_${message.messageId}'),
+                      color: Colors.black.withValues(alpha: 0.45),
+                      alignment: Alignment.center,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 34,
+                            height: 34,
+                            child: CircularProgressIndicator(
+                              value: activePct.clamp(0, 100) / 100.0,
+                              strokeWidth: 2.6,
+                              backgroundColor:
+                                  Colors.white.withValues(alpha: 0.28),
+                              valueColor: const AlwaysStoppedAnimation<Color>(
+                                Colors.white,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            progressLabel,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
-/// 视频气泡中央浮层三态枚举。
+/// 视频气泡中央浮层状态枚举（支持上传中、下载中、待下载与已就绪播放）。
 enum EmVideoOverlayState {
-  /// 已就绪（发送方或本地已存在视频文件）：显示播放按钮
+  /// 已就绪（发送方已上传或本地已存在视频文件）：显示播放按钮
   readyToPlay,
 
   /// 接收方尚未下载到本地：显示下载按钮
   needDownload,
+
+  /// 发送方正在上传：显示环形进度条与百分比
+  uploading,
 
   /// 接收方正在下载：显示环形进度条与百分比
   downloading,
@@ -194,8 +278,9 @@ class EmVideoBubble extends StatelessWidget {
         );
       case EmVideoOverlayState.readyToPlay:
         kit.emitFeedback('info', '正在播放视频');
+      case EmVideoOverlayState.uploading:
       case EmVideoOverlayState.downloading:
-        // 下载中点击不重复触发
+        // 上传或下载进行中点击不重复触发
         break;
     }
   }
@@ -207,13 +292,22 @@ class EmVideoBubble extends StatelessWidget {
     final hasLocal = _hasValidLocalFile(att?.localPath);
     final durationText = formatDuration(att?.durationMs);
 
-    return ValueListenableBuilder<Map<String, int>>(
-      valueListenable: kit.attachmentDownloadProgress,
-      builder: (context, progressMap, _) {
-        final downloadPct = progressMap[message.messageId];
-        // 计算三态：下载中 > 已就绪（发送方或本地已存在） > 待下载
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        kit.attachmentUploadProgress,
+        kit.attachmentDownloadProgress,
+      ]),
+      builder: (context, _) {
+        final uploadPct =
+            _lookupProgress(kit.attachmentUploadProgress.value, message);
+        final downloadPct =
+            _lookupProgress(kit.attachmentDownloadProgress.value, message);
+        final activePct = uploadPct ?? downloadPct;
+        // 状态优先级：上传中 / 下载中 > 已就绪（发送方或本地已存在） > 待下载
         final EmVideoOverlayState state;
-        if (downloadPct != null) {
+        if (uploadPct != null) {
+          state = EmVideoOverlayState.uploading;
+        } else if (downloadPct != null) {
           state = EmVideoOverlayState.downloading;
         } else if (isOutgoing || hasLocal) {
           state = EmVideoOverlayState.readyToPlay;
@@ -246,9 +340,9 @@ class EmVideoBubble extends StatelessWidget {
                       ),
                     ),
                   ),
-                  // 中央 48×48 三态圆环按钮
+                  // 中央 48×48 圆形浮层（播放 / 下载 / 上传或下载环形进度）
                   Center(
-                    child: _buildCenterOverlay(state, downloadPct ?? 0),
+                    child: _buildCenterOverlay(state, activePct ?? 0),
                   ),
                   // 右下角格式化时长标签
                   Positioned(
@@ -274,16 +368,18 @@ class EmVideoBubble extends StatelessWidget {
     );
   }
 
-  /// 构建中央三态圆形浮层（播放 / 下载 / 环形进度条 + 百分比）
+  /// 构建中央圆形浮层（播放 / 下载 / 上传或下载环形进度条 + 百分比）
   Widget _buildCenterOverlay(EmVideoOverlayState state, int progress) {
     final clampedPct = progress.clamp(0, 100);
+    final isTransferring = state == EmVideoOverlayState.uploading ||
+        state == EmVideoOverlayState.downloading;
     return Container(
       width: 48,
       height: 48,
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.38),
         shape: BoxShape.circle,
-        border: state == EmVideoOverlayState.downloading
+        border: isTransferring
             ? null
             : Border.all(
                 color: Colors.white.withValues(alpha: 0.92),
@@ -304,6 +400,7 @@ class EmVideoBubble extends StatelessWidget {
             color: Colors.white,
             size: 24,
           ),
+        EmVideoOverlayState.uploading ||
         EmVideoOverlayState.downloading => Stack(
             key: Key('em_video_progress_${message.messageId}'),
             alignment: Alignment.center,
@@ -391,24 +488,48 @@ class EmFileBubble extends StatelessWidget {
     final hasLocal = _hasValidLocalFile(att?.localPath);
     final (iconBg, iconData) = resolveFileIconStyle(fileName);
 
-    return ValueListenableBuilder<Map<String, int>>(
-      valueListenable: kit.attachmentDownloadProgress,
-      builder: (context, progressMap, _) {
-        final downloadPct = progressMap[message.messageId];
-        // 拼接文件元信息行文案
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        kit.attachmentUploadProgress,
+        kit.attachmentDownloadProgress,
+      ]),
+      builder: (context, _) {
+        final uploadPct =
+            _lookupProgress(kit.attachmentUploadProgress.value, message);
+        final downloadPct =
+            _lookupProgress(kit.attachmentDownloadProgress.value, message);
+
+        // 严格区分收发方文案与进度条：
+        // 发送方：上传中 xx% / 已上传；接收方：点击下载 / 下载中 xx% / 已下载
         final String metaText;
-        if (downloadPct != null) {
-          metaText = '$sizeText · 下载中 $downloadPct%';
-        } else if (isOutgoing || hasLocal) {
-          metaText = '$sizeText · 已下载';
+        final int? activeProgressPct;
+        if (isOutgoing) {
+          if (uploadPct != null) {
+            final pct = uploadPct.clamp(0, 100);
+            metaText = '$sizeText · 上传中 $pct%';
+            activeProgressPct = pct;
+          } else {
+            metaText = '$sizeText · 已上传';
+            activeProgressPct = null;
+          }
         } else {
-          metaText = '$sizeText · 点击下载';
+          if (downloadPct != null) {
+            final pct = downloadPct.clamp(0, 100);
+            metaText = '$sizeText · 下载中 $pct%';
+            activeProgressPct = pct;
+          } else if (hasLocal) {
+            metaText = '$sizeText · 已下载';
+            activeProgressPct = null;
+          } else {
+            metaText = '$sizeText · 点击下载';
+            activeProgressPct = null;
+          }
         }
 
         return GestureDetector(
           key: Key('em_file_bubble_${message.messageId}'),
           onTap: () {
-            if (downloadPct != null) return;
+            if (activeProgressPct != null) return;
             if (!isOutgoing && !hasLocal) {
               unawaited(
                 kit.downloadAttachmentWithProgress(message).catchError((_) => ''),
@@ -428,7 +549,7 @@ class EmFileBubble extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                // 左侧：2 行文件名 + 大小/状态 + 可选下载进度条
+                // 左侧：2 行文件名 + 大小/状态 + 可选上传/下载进度条
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -455,13 +576,13 @@ class EmFileBubble extends StatelessWidget {
                           color: EmColors.muted,
                         ),
                       ),
-                      if (downloadPct != null) ...[
+                      if (activeProgressPct != null) ...[
                         const SizedBox(height: 6),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(2),
                           child: LinearProgressIndicator(
                             key: Key('em_file_progress_${message.messageId}'),
-                            value: downloadPct.clamp(0, 100) / 100.0,
+                            value: activeProgressPct / 100.0,
                             minHeight: 3,
                             backgroundColor: EmColors.line,
                             valueColor: const AlwaysStoppedAnimation<Color>(
@@ -495,12 +616,15 @@ class EmFileBubble extends StatelessWidget {
   }
 }
 
-/// 微信风格语音条：按时长弹性宽度 + CustomPainter 三道声波弧线（播放时 1→2→3 逐级律动）+ 秒数标签。
+/// 微信风格语音条：按时长弹性宽度 + CustomPainter 三道声波弧线（播放时 1→2→3 逐级律动）+ 秒数/上传下载实时进度标签。
 class EmVoiceBubble extends StatefulWidget {
   /// 当前语音消息模型
   final Message message;
 
-  const EmVoiceBubble({super.key, required this.message});
+  /// Kit 实例（可选，默认使用 EmKit.instance 监听上传/下载进度）
+  final EmKit? kit;
+
+  const EmVoiceBubble({super.key, required this.message, this.kit});
 
   /// 根据语音时长（秒）计算弹性气泡内容宽度（最小 68，最大 176）
   static double computeContentWidth(int seconds) {
@@ -574,6 +698,7 @@ class _EmVoiceBubbleState extends State<EmVoiceBubble> {
 
   @override
   Widget build(BuildContext context) {
+    final resolvedKit = widget.kit ?? EmKit.instance;
     final isOutgoing = widget.message.direction == MessageDirection.send;
     final sec = math.max(
       1,
@@ -581,45 +706,87 @@ class _EmVoiceBubbleState extends State<EmVoiceBubble> {
     );
     // 发送方翡翠绿气泡上使用白色前景，接收方纯白气泡上使用墨色前景
     final fgColor = isOutgoing ? Colors.white : EmColors.ink;
-    final contentWidth = EmVoiceBubble.computeContentWidth(sec);
+    final baseWidth = EmVoiceBubble.computeContentWidth(sec);
 
-    final waveWidget = SizedBox(
-      width: 18,
-      height: 18,
-      child: CustomPaint(
-        key: Key('em_voice_wave_${widget.message.messageId}'),
-        painter: EmVoiceWavePainter(
-          color: fgColor,
-          isOutgoing: isOutgoing,
-          activeStep: _waveStep,
-        ),
-      ),
-    );
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        resolvedKit.attachmentUploadProgress,
+        resolvedKit.attachmentDownloadProgress,
+      ]),
+      builder: (context, _) {
+        final uploadPct = _lookupProgress(
+          resolvedKit.attachmentUploadProgress.value,
+          widget.message,
+        );
+        final downloadPct = _lookupProgress(
+          resolvedKit.attachmentDownloadProgress.value,
+          widget.message,
+        );
+        final isBusy = uploadPct != null || downloadPct != null;
+        // 上传或下载中展示实时百分比，空闲态展示语音秒数
+        final String labelText;
+        if (uploadPct != null) {
+          labelText = '上传中 ${uploadPct.clamp(0, 100)}%';
+        } else if (downloadPct != null) {
+          labelText = '下载中 ${downloadPct.clamp(0, 100)}%';
+        } else {
+          labelText = '$sec"';
+        }
+        // 上传/下载提示文案较长时保障最小宽度不截断
+        final contentWidth = isBusy ? math.max(baseWidth, 114.0) : baseWidth;
 
-    final durationWidget = Text(
-      '$sec"',
-      style: TextStyle(
-        color: fgColor,
-        fontSize: 14,
-        fontWeight: FontWeight.w500,
-        fontFeatures: const [FontFeature.tabularFigures()],
-      ),
-    );
+        final waveWidget = SizedBox(
+          width: 18,
+          height: 18,
+          child: CustomPaint(
+            key: Key('em_voice_wave_${widget.message.messageId}'),
+            painter: EmVoiceWavePainter(
+              color: fgColor,
+              isOutgoing: isOutgoing,
+              activeStep: _waveStep,
+            ),
+          ),
+        );
 
-    return GestureDetector(
-      key: Key('em_voice_bubble_${widget.message.messageId}'),
-      behavior: HitTestBehavior.opaque,
-      onTap: _togglePlay,
-      child: SizedBox(
-        width: contentWidth,
-        child: Row(
-          mainAxisAlignment:
-              isOutgoing ? MainAxisAlignment.end : MainAxisAlignment.start,
-          children: isOutgoing
-              ? [durationWidget, const SizedBox(width: 8), waveWidget]
-              : [waveWidget, const SizedBox(width: 8), durationWidget],
-        ),
-      ),
+        final durationWidget = Text(
+          labelText,
+          key: isBusy
+              ? Key('em_voice_progress_${widget.message.messageId}')
+              : null,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: fgColor,
+            fontSize: isBusy ? 12.5 : 14,
+            fontWeight: FontWeight.w500,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        );
+
+        return GestureDetector(
+          key: Key('em_voice_bubble_${widget.message.messageId}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: isBusy ? null : _togglePlay,
+          child: SizedBox(
+            width: contentWidth,
+            child: Row(
+              mainAxisAlignment:
+                  isOutgoing ? MainAxisAlignment.end : MainAxisAlignment.start,
+              children: isOutgoing
+                  ? [
+                      Flexible(child: durationWidget),
+                      const SizedBox(width: 8),
+                      waveWidget,
+                    ]
+                  : [
+                      waveWidget,
+                      const SizedBox(width: 8),
+                      Flexible(child: durationWidget),
+                    ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

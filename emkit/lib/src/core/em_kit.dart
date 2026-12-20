@@ -247,7 +247,27 @@ class EmKit {
   // 已发送的 SDK ChatMessage 缓存（便于 resend / downloadAttachment）
   final Map<String, em.ChatMessage> _sdkMessageCache = {};
 
-  /// 附件下载进度响应式状态（messageId -> 0..100），供视频/文件等气泡实时展示进度条
+  /// 附件上传进度响应式状态（messageId/localId -> 0..100），供图片/视频/文件/语音气泡实时展示发送上传进度
+  final ValueNotifier<Map<String, int>> attachmentUploadProgress =
+      ValueNotifier<Map<String, int>>(const {});
+
+  /// 更新指定消息的附件上传进度（0..100）
+  void setAttachmentUploadProgress(String messageId, int progress) {
+    final clamped = progress.clamp(0, 100);
+    final next = Map<String, int>.from(attachmentUploadProgress.value);
+    next[messageId] = clamped;
+    attachmentUploadProgress.value = Map<String, int>.unmodifiable(next);
+  }
+
+  /// 清除指定消息的附件上传进度状态
+  void clearAttachmentUploadProgress(String messageId) {
+    if (!attachmentUploadProgress.value.containsKey(messageId)) return;
+    final next = Map<String, int>.from(attachmentUploadProgress.value);
+    next.remove(messageId);
+    attachmentUploadProgress.value = Map<String, int>.unmodifiable(next);
+  }
+
+  /// 附件下载进度响应式状态（messageId -> 0..100），供图片/视频/文件/语音气泡实时展示下载进度
   final ValueNotifier<Map<String, int>> attachmentDownloadProgress =
       ValueNotifier<Map<String, int>>(const {});
 
@@ -376,6 +396,7 @@ class EmKit {
     _afterReceiveMiddlewares.clear();
     _pendingSends.clear();
     _sdkMessageCache.clear();
+    attachmentUploadProgress.value = const {};
     attachmentDownloadProgress.value = const {};
     intents.clear();
 
@@ -435,6 +456,7 @@ class EmKit {
     _afterReceiveMiddlewares.clear();
     _pendingSends.clear();
     _sdkMessageCache.clear();
+    attachmentUploadProgress.value = const {};
     attachmentDownloadProgress.value = const {};
     intents.clear();
     events.clear();
@@ -832,13 +854,17 @@ class EmKit {
       ),
     );
 
-    // 3. 消息发送与附件下载状态事件（将 localId 替换为服务端 msgId，并实时同步附件下载进度）
+    // 3. 消息发送与附件上传/下载状态事件（将 localId 替换为服务端 msgId，并实时同步上传与下载进度）
     client.chatManager.addMessageEvent(
       'emkit_core',
       em.ChatMessageEvent(
         onProgress: (msgId, progress) {
+          // 优先匹配正在下载的消息；否则匹配处于发送上传中的附件消息
           if (attachmentDownloadProgress.value.containsKey(msgId)) {
             setAttachmentDownloadProgress(msgId, progress);
+          } else if (_pendingSends.containsKey(msgId) ||
+              attachmentUploadProgress.value.containsKey(msgId)) {
+            setAttachmentUploadProgress(msgId, progress);
           }
         },
         onSuccess: (localId, serverMsg) {
@@ -849,6 +875,9 @@ class EmKit {
             localIdOverride: localId,
           );
           _sdkMessageCache[serverMsg.msgId] = serverMsg;
+          // 发送/下载成功后自动移除对应上传与下载进度条
+          clearAttachmentUploadProgress(localId);
+          clearAttachmentUploadProgress(serverMsg.msgId);
           clearAttachmentDownloadProgress(localId);
           clearAttachmentDownloadProgress(serverMsg.msgId);
           if (isPendingSend) {
@@ -864,6 +893,9 @@ class EmKit {
           }
         },
         onError: (localId, failedMsg, error) {
+          // 发送/下载失败后自动移除对应上传与下载进度条
+          clearAttachmentUploadProgress(localId);
+          clearAttachmentUploadProgress(failedMsg.msgId);
           clearAttachmentDownloadProgress(localId);
           clearAttachmentDownloadProgress(failedMsg.msgId);
           if (_pendingSends.containsKey(localId)) {
@@ -1229,7 +1261,19 @@ class EmKit {
       final completer = Completer<Message>();
       _pendingSends[localId] = completer;
 
-      await c.chatManager.sendMessage(sdkMsg);
+      // 附件类消息（图片/视频/文件/语音）初始化上传进度为 0%，驱动气泡立即呈现上传态
+      final isAttachmentMsg = sdkMsg.body is em.ChatFileMessageBody;
+      if (isAttachmentMsg) {
+        setAttachmentUploadProgress(localId, 0);
+      }
+
+      try {
+        await c.chatManager.sendMessage(sdkMsg);
+      } catch (e) {
+        _pendingSends.remove(localId);
+        clearAttachmentUploadProgress(localId);
+        rethrow;
+      }
 
       try {
         // 大文件（如视频）上传耗时较长，等待服务端确认超时设为 45 秒
@@ -1238,6 +1282,7 @@ class EmKit {
         return MessageSendOutput(message: confirmed);
       } on TimeoutException {
         _pendingSends.remove(localId);
+        clearAttachmentUploadProgress(localId);
         final fallback = dataLayer.findMessage(localId) ?? sendingCatalogMsg;
         return MessageSendOutput(message: fallback);
       }
@@ -1253,13 +1298,24 @@ class EmKit {
       final localId = sdkMsg.msgId;
       final completer = Completer<Message>();
       _pendingSends[localId] = completer;
-      await c.chatManager.resendMessage(sdkMsg);
+      // 重发附件类消息时同步初始化上传进度为 0%
+      if (sdkMsg.body is em.ChatFileMessageBody) {
+        setAttachmentUploadProgress(localId, 0);
+      }
+      try {
+        await c.chatManager.resendMessage(sdkMsg);
+      } catch (e) {
+        _pendingSends.remove(localId);
+        clearAttachmentUploadProgress(localId);
+        rethrow;
+      }
       try {
         final confirmed =
             await completer.future.timeout(const Duration(seconds: 15));
         return MessageResendOutput(message: confirmed);
       } on TimeoutException {
         _pendingSends.remove(localId);
+        clearAttachmentUploadProgress(localId);
         return MessageResendOutput(message: sdkMessageToCatalog(sdkMsg));
       }
     }, owner: 'core');

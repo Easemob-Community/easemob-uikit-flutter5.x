@@ -750,30 +750,42 @@ class _EmChatPageState extends State<EmChatPage> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 child: Row(
+                  // 多行输入增高时，语音/表情/加号/发送按钮稳稳锚定底部对齐
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    // 左侧语音/键盘切换按钮
-                    IconButton(
-                      key: const Key('em_chat_voice_toggle_btn'),
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        _voiceMode
-                            ? Icons.keyboard_alt_outlined
-                            : Icons.mic_none_rounded,
-                        color: EmColors.ink,
+                    // 左侧语音/键盘切换按钮（统一 24px 图标尺寸与 40×40 底对齐热区）
+                    SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: IconButton(
+                        key: const Key('em_chat_voice_toggle_btn'),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 40,
+                          height: 40,
+                        ),
+                        iconSize: 24,
+                        icon: Icon(
+                          _voiceMode
+                              ? Icons.keyboard_alt_outlined
+                              : Icons.mic_none_rounded,
+                          size: 24,
+                          color: EmColors.ink,
+                        ),
+                        tooltip: _voiceMode ? '切换键盘' : '语音输入',
+                        onPressed: () {
+                          setState(() {
+                            _voiceMode = !_voiceMode;
+                            if (_voiceMode) {
+                              _plusPanelOpen = false;
+                              _emojiPanelOpen = false;
+                              FocusScope.of(context).unfocus();
+                            }
+                          });
+                        },
                       ),
-                      tooltip: _voiceMode ? '切换键盘' : '语音输入',
-                      onPressed: () {
-                        setState(() {
-                          _voiceMode = !_voiceMode;
-                          if (_voiceMode) {
-                            _plusPanelOpen = false;
-                            _emojiPanelOpen = false;
-                            FocusScope.of(context).unfocus();
-                          }
-                        });
-                      },
                     ),
+                    const SizedBox(width: 4),
                     // 中间输入区：文本输入框 或 按住说话语音条
                     Expanded(
                       child: _voiceMode
@@ -867,69 +879,95 @@ class _EmChatPageState extends State<EmChatPage> {
                               onSubmitted: (_) => _sendText(),
                             ),
                     ),
-                    // 右侧表情按钮
-                    IconButton(
-                      key: const Key('em_chat_emoji_btn'),
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        _emojiPanelOpen
-                            ? Icons.keyboard_alt_outlined
-                            : Icons.sentiment_satisfied_outlined,
-                        color: EmColors.ink,
+                    const SizedBox(width: 4),
+                    // 右侧表情按钮（统一 24px 图标尺寸与 40×40 底对齐热区）
+                    SizedBox(
+                      width: 40,
+                      height: 40,
+                      child: IconButton(
+                        key: const Key('em_chat_emoji_btn'),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 40,
+                          height: 40,
+                        ),
+                        iconSize: 24,
+                        icon: Icon(
+                          _emojiPanelOpen
+                              ? Icons.keyboard_alt_outlined
+                              : Icons.sentiment_satisfied_outlined,
+                          size: 24,
+                          color: EmColors.ink,
+                        ),
+                        tooltip: '表情',
+                        onPressed: () {
+                          FocusScope.of(context).unfocus();
+                          setState(() {
+                            _voiceMode = false;
+                            _plusPanelOpen = false;
+                            _emojiPanelOpen = !_emojiPanelOpen;
+                          });
+                        },
                       ),
-                      tooltip: '表情',
-                      onPressed: () {
-                        FocusScope.of(context).unfocus();
-                        setState(() {
-                          _voiceMode = false;
-                          _plusPanelOpen = false;
-                          _emojiPanelOpen = !_emojiPanelOpen;
-                        });
-                      },
                     ),
-                    // 最右侧：有输入内容时显示翡翠绿「发送」按钮，为空时显示「+」按钮
+                    // 最右侧：有输入内容时显示翡翠绿「发送」按钮，为空时显示「+」按钮（均底部对齐）
                     if (_hasInputText && !_voiceMode)
-                      SizedBox(
-                        height: 36,
-                        child: ElevatedButton(
-                          key: const Key('em_chat_send_btn'),
-                          onPressed: _sendText,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: primaryColor,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(horizontal: 14),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
+                      Padding(
+                        padding: const EdgeInsets.only(left: 2, bottom: 2),
+                        child: SizedBox(
+                          height: 36,
+                          child: ElevatedButton(
+                            key: const Key('em_chat_send_btn'),
+                            onPressed: _sendText,
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: primaryColor,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
                             ),
-                          ),
-                          child: const Text(
-                            '发送',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
+                            child: const Text(
+                              '发送',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                         ),
                       )
                     else
-                      IconButton(
-                        key: const Key('em_chat_plus_btn'),
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(
-                          _plusPanelOpen
-                              ? Icons.keyboard_alt_outlined
-                              : Icons.add_circle_outline,
-                          color: EmColors.ink,
+                      SizedBox(
+                        width: 40,
+                        height: 40,
+                        child: IconButton(
+                          key: const Key('em_chat_plus_btn'),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 40,
+                            height: 40,
+                          ),
+                          iconSize: 24,
+                          icon: Icon(
+                            _plusPanelOpen
+                                ? Icons.keyboard_alt_outlined
+                                : Icons.add_circle_outline,
+                            size: 24,
+                            color: EmColors.ink,
+                          ),
+                          tooltip: '更多功能',
+                          onPressed: () {
+                            FocusScope.of(context).unfocus();
+                            setState(() {
+                              _voiceMode = false;
+                              _emojiPanelOpen = false;
+                              _plusPanelOpen = !_plusPanelOpen;
+                            });
+                          },
                         ),
-                        tooltip: '更多功能',
-                        onPressed: () {
-                          FocusScope.of(context).unfocus();
-                          setState(() {
-                            _voiceMode = false;
-                            _emojiPanelOpen = false;
-                            _plusPanelOpen = !_plusPanelOpen;
-                          });
-                        },
                       ),
                   ],
                 ),

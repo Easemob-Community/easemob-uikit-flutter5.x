@@ -1,5 +1,20 @@
 # 更新日志（CHANGELOG）
 
+## 0.2.3 - 2026-12-20
+
+- **修改人**：Flutter 端精细打磨工程师（Antigravity）
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.3`（由 `0.2.2` 升级）
+- **修改内容**：
+  1. **统一底部输入栏图标尺寸与多行底对齐（`em_chat_page.dart`）**：
+     - 统一语音、表情、加号三个按钮为 `24px` 图标尺寸与 `40×40` 紧凑热区，输入栏 `Row` 使用 `CrossAxisAlignment.end` 底对齐，多行输入增高时所有按钮与发送按钮稳稳锚定底部。
+  2. **文件卡片区分收发方文案（`em_rich_bubbles.dart`）**：
+     - 发送方展示「上传中 xx% / 已上传」（上传中带进度条），接收方展示「点击下载 / 下载中 xx% / 已下载」（下载中带进度条），避免发送方误显示“已下载”。
+  3. **全附件消息上传与下载双进度（`em_kit.dart`、`em_rich_bubbles.dart`、`builtin_plugins.dart`）**：
+     - 在 `EmKit` 新增 `attachmentUploadProgress`（`ValueNotifier<Map<String, int>>`）及 `setAttachmentUploadProgress` / `clearAttachmentUploadProgress`，通过 `ChatMessageEvent.onProgress` 实时追踪附件发送/重发上传进度，并在 `onSuccess`、`onError` 及发送异常/超时后自动移除。
+     - 图片（`EmImageBubble`）、视频（`EmVideoBubble`）、文件（`EmFileBubble`）、语音（`EmVoiceBubble`）四个气泡组件统一接入 `attachmentUploadProgress` 与 `attachmentDownloadProgress` 双进度实时渲染。
+  4. **测试验证**：在 `test/rich_bubbles_test.dart` 补充输入栏对齐与图标尺寸、文件卡片收发方文案及全附件上传/下载双进度测试，`flutter analyze` 与 `flutter test`（kit + demo）全部通过。
+
 ## 0.2.2 - 2026-12-20
 
 - **修改人**：Flutter 端富媒体气泡同步工程师（Antigravity）

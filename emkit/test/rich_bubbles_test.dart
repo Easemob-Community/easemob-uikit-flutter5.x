@@ -322,5 +322,218 @@ void main() {
       await tester.tap(find.byKey(const Key('em_voice_bubble_voice_3s')));
       await tester.pumpAndSettle();
     });
+
+    testWidgets('文件卡片严格区分收发方文案（发送方上传中/已上传，接收方点击下载/下载中/已下载）',
+        (tester) async {
+      final tempDir = Directory.systemTemp.createTempSync('emkit_file_test_');
+      final localFile = File('${tempDir.path}/done.pdf')
+        ..writeAsBytesSync([1, 2, 3]);
+      addTearDown(() => tempDir.deleteSync(recursive: true));
+
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final sendFile = Message(
+        messageId: 'f_send',
+        localId: 'f_send',
+        conversationId: 'peer_file',
+        conversationType: ConversationType.single,
+        from: 'me',
+        to: 'peer_file',
+        type: MessageType.file,
+        attachment: const Attachment(
+          fileName: '发出的合同.pdf',
+          sizeBytes: 1024 * 1024,
+        ),
+        timestamp: now,
+        localTimestamp: now,
+        status: MessageStatus.sent,
+        direction: MessageDirection.send,
+        ext: const {},
+      );
+      final recvDownloadedFile = Message(
+        messageId: 'f_recv_done',
+        localId: 'f_recv_done',
+        conversationId: 'peer_file',
+        conversationType: ConversationType.single,
+        from: 'peer_file',
+        to: 'me',
+        type: MessageType.file,
+        attachment: Attachment(
+          fileName: '收到的文档.pdf',
+          sizeBytes: 512 * 1024,
+          localPath: localFile.path,
+        ),
+        timestamp: now + 1000,
+        localTimestamp: now + 1000,
+        status: MessageStatus.received,
+        direction: MessageDirection.receive,
+        ext: const {},
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: EmTheme.lightTheme(),
+          home: Scaffold(
+            body: Column(
+              children: [
+                EmFileBubble(message: sendFile, kit: EmKit.instance),
+                EmFileBubble(message: recvDownloadedFile, kit: EmKit.instance),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 发送方默认已上传，接收方有本地文件显示已下载
+      expect(find.text('1.0 M · 已上传'), findsOneWidget);
+      expect(find.text('512.0 KB · 已下载'), findsOneWidget);
+
+      // 发送方上传进度 68%：显示「上传中 68%」与进度条
+      EmKit.instance.setAttachmentUploadProgress('f_send', 68);
+      await tester.pump();
+      expect(find.text('1.0 M · 上传中 68%'), findsOneWidget);
+      expect(find.byKey(const Key('em_file_progress_f_send')), findsOneWidget);
+
+      // 上传完成清除进度：恢复「已上传」且隐藏进度条
+      EmKit.instance.clearAttachmentUploadProgress('f_send');
+      await tester.pump();
+      expect(find.text('1.0 M · 已上传'), findsOneWidget);
+      expect(find.byKey(const Key('em_file_progress_f_send')), findsNothing);
+    });
+
+    testWidgets('图片/视频/语音气泡实时响应上传与下载双进度并在完成后自动消失',
+        (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final imgMsg = Message(
+        messageId: 'img_prog',
+        localId: 'img_prog',
+        conversationId: 'peer_prog',
+        conversationType: ConversationType.single,
+        from: 'me',
+        to: 'peer_prog',
+        type: MessageType.image,
+        attachment: const Attachment(fileName: 'a.jpg', width: 200, height: 200),
+        timestamp: now,
+        localTimestamp: now,
+        status: MessageStatus.sending,
+        direction: MessageDirection.send,
+        ext: const {},
+      );
+      final videoMsg = Message(
+        messageId: 'vid_prog',
+        localId: 'vid_prog',
+        conversationId: 'peer_prog',
+        conversationType: ConversationType.single,
+        from: 'me',
+        to: 'peer_prog',
+        type: MessageType.video,
+        attachment: const Attachment(durationMs: 12000, fileName: 'v.mp4'),
+        timestamp: now + 1000,
+        localTimestamp: now + 1000,
+        status: MessageStatus.sending,
+        direction: MessageDirection.send,
+        ext: const {},
+      );
+      final voiceMsg = Message(
+        messageId: 'aud_prog',
+        localId: 'aud_prog',
+        conversationId: 'peer_prog',
+        conversationType: ConversationType.single,
+        from: 'me',
+        to: 'peer_prog',
+        type: MessageType.voice,
+        attachment: const Attachment(durationMs: 5000),
+        timestamp: now + 2000,
+        localTimestamp: now + 2000,
+        status: MessageStatus.sending,
+        direction: MessageDirection.send,
+        ext: const {},
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: EmTheme.lightTheme(),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: [
+                  EmImageBubble(message: imgMsg, kit: EmKit.instance),
+                  EmVideoBubble(message: videoMsg, kit: EmKit.instance),
+                  EmVoiceBubble(message: voiceMsg, kit: EmKit.instance),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. 触发上传进度
+      EmKit.instance.setAttachmentUploadProgress('img_prog', 35);
+      EmKit.instance.setAttachmentUploadProgress('vid_prog', 60);
+      EmKit.instance.setAttachmentUploadProgress('aud_prog', 80);
+      await tester.pump();
+
+      expect(find.byKey(const Key('em_image_progress_img_prog')), findsOneWidget);
+      expect(find.text('上传中 35%'), findsOneWidget);
+      expect(find.byKey(const Key('em_video_progress_vid_prog')), findsOneWidget);
+      expect(find.text('60%'), findsOneWidget);
+      expect(find.byKey(const Key('em_voice_progress_aud_prog')), findsOneWidget);
+      expect(find.text('上传中 80%'), findsOneWidget);
+
+      // 2. 上传完成后自动移除，恢复常态
+      EmKit.instance.clearAttachmentUploadProgress('img_prog');
+      EmKit.instance.clearAttachmentUploadProgress('vid_prog');
+      EmKit.instance.clearAttachmentUploadProgress('aud_prog');
+      await tester.pump();
+
+      expect(find.byKey(const Key('em_image_progress_img_prog')), findsNothing);
+      expect(find.byKey(const Key('em_video_play_vid_prog')), findsOneWidget);
+      expect(find.text('5"'), findsOneWidget);
+
+      // 3. 图片与语音同时支持下载进度实时渲染
+      EmKit.instance.setAttachmentDownloadProgress('img_prog', 42);
+      EmKit.instance.setAttachmentDownloadProgress('aud_prog', 73);
+      await tester.pump();
+      expect(find.text('下载中 42%'), findsOneWidget);
+      expect(find.text('下载中 73%'), findsOneWidget);
+    });
+
+    testWidgets('底部输入栏统一语音/表情/加号图标尺寸为 24 并使用底对齐', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: EmTheme.lightTheme(),
+          home: const EmChatPage(
+            conversationId: 'peer_input',
+            conversationType: ConversationType.single,
+            title: '输入栏测试',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final voiceBtn = tester.widget<IconButton>(
+        find.byKey(const Key('em_chat_voice_toggle_btn')),
+      );
+      final emojiBtn = tester.widget<IconButton>(
+        find.byKey(const Key('em_chat_emoji_btn')),
+      );
+      final plusBtn = tester.widget<IconButton>(
+        find.byKey(const Key('em_chat_plus_btn')),
+      );
+
+      // 校验三枚底部按钮图标尺寸统一为 24
+      expect(voiceBtn.iconSize, 24);
+      expect(emojiBtn.iconSize, 24);
+      expect(plusBtn.iconSize, 24);
+
+      // 校验底部输入栏 Row 使用 CrossAxisAlignment.end 底对齐
+      final composerRowFinder = find.ancestor(
+        of: find.byKey(const Key('em_chat_input')),
+        matching: find.byType(Row),
+      );
+      final composerRow = tester.widget<Row>(composerRowFinder.first);
+      expect(composerRow.crossAxisAlignment, CrossAxisAlignment.end);
+    });
   });
 }

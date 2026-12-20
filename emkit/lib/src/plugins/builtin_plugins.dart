@@ -316,9 +316,9 @@ class BuiltinMediaPlugin extends EmKitPlugin {
       return const MediaCaptureOutput(file: MediaFile(localPath: ''));
     });
 
-    // 纯净圆角图片气泡渲染器（无外层多余绿/白框）
+    // 纯净圆角图片气泡渲染器（无外层多余绿/白框，支持上传/下载进度遮罩）
     api.registerMessageRenderer(MessageTypeIds.image, (context, message) {
-      return EmImageBubble(message: message);
+      return EmImageBubble(message: message, kit: _kit);
     });
 
     // 微信风视频三态气泡渲染器（封面 + 底部渐变 + 时长 + 播放/下载/环形进度三态）
@@ -371,9 +371,9 @@ class BuiltinVoicePlugin extends EmKitPlugin {
       return const VoiceRecordOutput(file: MediaFile(localPath: ''));
     });
 
-    // 微信风语音条渲染器（弹性宽度 + 三道声波逐级律动动画 + 秒数）
+    // 微信风语音条渲染器（弹性宽度 + 三道声波逐级律动动画 + 秒数/上传下载实时进度）
     api.registerMessageRenderer(MessageTypeIds.voice, (context, message) {
-      return EmVoiceBubble(message: message);
+      return EmVoiceBubble(message: message, kit: _kit);
     });
   }
 }
