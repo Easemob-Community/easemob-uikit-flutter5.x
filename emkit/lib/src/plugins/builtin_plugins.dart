@@ -96,7 +96,7 @@ class BuiltinLocationPlugin extends EmKitPlugin {
 
   @override
   void install(EmPluginApi api) {
-    // 位置选择：打开示例位置页；无导航时返回北京天安门示例坐标（GCJ-02）
+    // 位置选择：打开示例位置页；用户返回取消时返回空坐标以终止发送流程，无导航时返回默认示例坐标
     api.registerOp(Ops.locationPick, (void _) async {
       final adapter = _kit.navAdapter;
       if (adapter != null) {
@@ -104,6 +104,10 @@ class BuiltinLocationPlugin extends EmKitPlugin {
         if (res.isOk) {
           return LocationPickOutput(location: res.value);
         }
+        // 用户点击返回取消选择，返回空位置标记
+        return const LocationPickOutput(
+          location: Location(latitude: 0, longitude: 0),
+        );
       }
       return const LocationPickOutput(
         location: Location(
@@ -212,6 +216,8 @@ class BuiltinCardPlugin extends EmKitPlugin {
         if (res.isOk) {
           return ContactPickOutput(userId: res.value);
         }
+        // 用户点击返回取消选择，返回空 userId 终止流程
+        return const ContactPickOutput(userId: '');
       }
       final fallback = candidates.isNotEmpty ? candidates.first.userId : '';
       return ContactPickOutput(userId: fallback);
@@ -445,12 +451,16 @@ class BuiltinVoicePlugin extends EmKitPlugin {
 
     api.registerMessageRenderer(MessageTypeIds.voice, (context, message) {
       final sec = ((message.attachment?.durationMs ?? 1000) / 1000).ceil();
+      // 己方消息在翡翠绿底色上使用白色，对方消息在白底气泡上使用墨色
+      final fgColor = message.direction == MessageDirection.send
+          ? Colors.white
+          : EmColors.ink;
       return Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.graphic_eq, size: 18),
+          Icon(Icons.graphic_eq, size: 18, color: fgColor),
           const SizedBox(width: 6),
-          Text('$sec"'),
+          Text('$sec"', style: TextStyle(color: fgColor, fontSize: 14)),
         ],
       );
     });

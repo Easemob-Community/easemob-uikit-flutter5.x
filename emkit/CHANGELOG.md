@@ -1,5 +1,22 @@
 # 更新日志（CHANGELOG）
 
+## 0.2.1 - 2026-12-20
+
+- **修改人**：Flutter 端测试与研发（Antigravity）
+- **修改版本**：`0.2.1`（由 `0.2.0` 升级）
+- **修改内容**：
+  1. **修复加号面板媒体/文件动作未触发 Op 与发送消息**：
+     - 在 `EmKit._registerDefaultIntents` 中补齐 `ComposerPlusActions.image`、`camera`、`video`、`file` 分发逻辑，点击后依次调用 `Ops.mediaPickImage`、`Ops.mediaCapture`、`Ops.mediaPickVideo`、`Ops.filePick`，并将返回的有效 `MediaFile` 自动构造对应消息通过 `Ops.messageSend` 发送。
+     - 将大附件上传等待服务端确认超时由 15 秒提升至 45 秒，确保 4MB 视频等大文件在弱网下正常确认。
+  2. **修复按住说话语音录制入参类型错误**：
+     - 修复 `EmChatPage` 长按语音条调用 `Ops.voiceRecord` 时传入 `null` 触发 `TypeError` 的问题，改为传入合法的 `VoiceRecordInput(maxDurationMs: 60000)`，发送后自动滚动到底部；同步修复语音气泡己方翡翠绿底色下的白色文字/图标对比度，并将视频消息纳入富媒体卡片渲染。
+  3. **修复位置/名片选择返回取消时误发消息**：
+     - 修复 `BuiltinLocationPlugin` 与 `BuiltinCardPlugin` 在用户点击返回取消选择时错误回退发送默认坐标/首位联系人的问题，取消后正确终止流程。
+  4. **完善通讯录搜索跳转与建群群主识别**：
+     - `EmAddContactPage` 搜索结果项支持点击直达 `EmUserProfilePage` 发起单聊或管理好友；
+     - `Ops.groupCreate` 对 SDK 返回的空 `owner` 使用当前登录用户 ID 兜底，确保建群后立即在群详情展示群主「解散群聊」权限。
+  5. **测试验证**：`flutter analyze` 0 issues；`flutter test` 全通过；在真实 `iPhone 13 mini` iOS 模拟器上通过 `flutter-demo` 全量真实交互 + 7 类消息/附件（`image.jpg`、`voice.mp3`、`video.mp4`、`README.md`、位置、名片、文本）端到端发送测试。
+
 ## 0.2.0 - 2026-12-20
 
 - **修改人**：Flutter 端研发（Antigravity）

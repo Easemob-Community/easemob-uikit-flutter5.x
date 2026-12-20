@@ -605,6 +605,16 @@ class _EmAddContactPageState extends State<EmAddContactPage> {
               style: const TextStyle(fontSize: 12, color: EmColors.muted),
             ),
             trailing: trailing,
+            // 点击搜索结果行可直接进入用户资料页（发起单聊或管理好友）
+            onTap: isSelf
+                ? null
+                : () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => EmUserProfilePage(userId: user.userId),
+                      ),
+                    );
+                  },
           );
         },
       ),

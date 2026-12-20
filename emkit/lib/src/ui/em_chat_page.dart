@@ -551,6 +551,7 @@ class _EmChatPageState extends State<EmChatPage> {
                       final isRichCard = msg.type == MessageType.location ||
                           msg.type == MessageType.userCard ||
                           msg.type == MessageType.image ||
+                          msg.type == MessageType.video ||
                           msg.type == MessageType.file;
 
                       // 设计稿微直角气泡圆角：己方右上角 4px，对方左上角 4px
@@ -746,9 +747,10 @@ class _EmChatPageState extends State<EmChatPage> {
                                 _kit.emitFeedback('info', '长按可录制语音消息');
                               },
                               onLongPressEnd: (_) async {
-                                final out = await _kit.run<void, VoiceRecordOutput>(
+                                // 传入合法的 VoiceRecordInput（默认最长录制 60 秒），避免 null 强转触发 TypeError
+                                final out = await _kit.run(
                                   Ops.voiceRecord,
-                                  null,
+                                  const VoiceRecordInput(maxDurationMs: 60000),
                                 );
                                 if (out.file.localPath.isEmpty) return;
                                 final now =
@@ -766,6 +768,8 @@ class _EmChatPageState extends State<EmChatPage> {
                                       type: MessageType.voice,
                                       attachment: Attachment(
                                         localPath: out.file.localPath,
+                                        fileName: out.file.fileName,
+                                        sizeBytes: out.file.sizeBytes,
                                         durationMs: out.file.durationMs,
                                       ),
                                       timestamp: now,
@@ -776,6 +780,7 @@ class _EmChatPageState extends State<EmChatPage> {
                                     ),
                                   ),
                                 );
+                                _scrollToBottom();
                               },
                               child: Container(
                                 height: 40,

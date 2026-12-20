@@ -1135,8 +1135,9 @@ class EmKit {
       await c.chatManager.sendMessage(sdkMsg);
 
       try {
+        // 大文件（如视频）上传耗时较长，等待服务端确认超时设为 45 秒
         final confirmed =
-            await completer.future.timeout(const Duration(seconds: 15));
+            await completer.future.timeout(const Duration(seconds: 45));
         return MessageSendOutput(message: confirmed);
       } on TimeoutException {
         _pendingSends.remove(localId);
@@ -1365,7 +1366,23 @@ class EmKit {
             inviteNeedConfirm: false,
           ),
         );
-        dataLayer.upsertGroup(sdkGroupToCatalog(created));
+        // 若 SDK 创建群组返回的 owner 字段为空，使用当前登录用户 ID 兜底，确保群详情立刻识别群主权限
+        final catalogGroup = sdkGroupToCatalog(created);
+        dataLayer.upsertGroup(
+          Group(
+            groupId: catalogGroup.groupId,
+            name: catalogGroup.name ?? input.name,
+            description: catalogGroup.description ?? input.description,
+            announcement: catalogGroup.announcement,
+            ownerId: (catalogGroup.ownerId != null &&
+                    catalogGroup.ownerId!.isNotEmpty)
+                ? catalogGroup.ownerId
+                : currentUserId,
+            memberCount: catalogGroup.memberCount > 0
+                ? catalogGroup.memberCount
+                : input.memberIds.length + 1,
+          ),
+        );
         return GroupCreateOutput(groupId: created.groupId);
       }
       final fakeId = 'group-${DateTime.now().millisecondsSinceEpoch}';
@@ -1732,6 +1749,12 @@ class EmKit {
       ..addStep(EmStep(MessageSendLocationFlowSteps.pick, (session) async {
         final data = session.data as _MutableLocationFlowData;
         final picked = await run<void, LocationPickOutput>(Ops.locationPick, null);
+        // 若位置坐标与名称均为空，视为用户取消选择，终止流程
+        if (picked.location.latitude == 0 &&
+            picked.location.longitude == 0 &&
+            (picked.location.name == null || picked.location.name!.isEmpty)) {
+          return StepResult.cancel;
+        }
         data.location = picked.location;
         return StepResult.ok(picked.location);
       }))
@@ -1772,6 +1795,10 @@ class EmKit {
           Ops.contactPick,
           const ContactPickInput(source: CandidateSource.contacts),
         );
+        // 用户未选择联系人或点击返回取消时终止流程
+        if (picked.userId.isEmpty) {
+          return StepResult.cancel;
+        }
         data.userId = picked.userId;
         return StepResult.ok(picked.userId);
       }))
@@ -1827,6 +1854,18 @@ class EmKit {
     // 加号面板动作统一意图分发
     intents.bind(Intents.composerPlusAction, (ComposerPlusActionPayload p) {
       switch (p.actionId) {
+        case ComposerPlusActions.image:
+          // 触发图片选择 Op，并将选中的有效图片逐条发送
+          unawaited(_handlePlusPickImage(p));
+        case ComposerPlusActions.camera:
+          // 触发拍摄 Op，并将拍摄结果作为图片消息发送
+          unawaited(_handlePlusCapture(p));
+        case ComposerPlusActions.video:
+          // 触发视频选择 Op，并将选中视频作为视频消息发送
+          unawaited(_handlePlusPickVideo(p));
+        case ComposerPlusActions.file:
+          // 触发文件选择 Op，并将选中文件作为文件消息发送
+          unawaited(_handlePlusPickFile(p));
         case ComposerPlusActions.location:
           unawaited(
             runFlow(
@@ -1848,13 +1887,119 @@ class EmKit {
         case ComposerPlusActions.callVideo:
           emitFeatureUnavailable(FeatureIds.callVideo);
         default:
-          // image / camera / video / file 触发对应内置 Op 或自定义提示
+          // 其他自定义加号动作交由宿主监听 feature.custom 处理
           events.emit(
             EventNames.featureCustom,
             FeatureCustomPayload(actionId: p.actionId),
           );
       }
     });
+  }
+
+  /// 构建并发送附件类消息（图片/视频/文件）的公共方法
+  Future<void> _sendMediaFileMessage({
+    required ComposerPlusActionPayload payload,
+    required MessageType messageType,
+    required MediaFile file,
+  }) async {
+    if (file.localPath.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final localId = 'local-$now';
+    await run(
+      Ops.messageSend,
+      MessageSendInput(
+        message: Message(
+          messageId: localId,
+          localId: localId,
+          conversationId: payload.conversationId,
+          conversationType: payload.type,
+          from: currentUserId ?? '',
+          to: payload.conversationId,
+          type: messageType,
+          attachment: Attachment(
+            localPath: file.localPath,
+            fileName: file.fileName,
+            mimeType: file.mimeType,
+            sizeBytes: file.sizeBytes,
+            width: file.width,
+            height: file.height,
+            durationMs: file.durationMs,
+          ),
+          timestamp: now,
+          localTimestamp: now,
+          status: MessageStatus.sending,
+          direction: MessageDirection.send,
+          ext: const {},
+        ),
+      ),
+    );
+  }
+
+  /// 处理加号面板「相册」点击：调用 Ops.mediaPickImage 并发送选中的图片
+  Future<void> _handlePlusPickImage(ComposerPlusActionPayload p) async {
+    try {
+      final out = await run(
+        Ops.mediaPickImage,
+        const MediaPickImageInput(maxCount: 9),
+      );
+      for (final file in out.files) {
+        await _sendMediaFileMessage(
+          payload: p,
+          messageType: MessageType.image,
+          file: file,
+        );
+      }
+    } catch (e) {
+      emitFeedback('error', '发送图片失败：$e');
+    }
+  }
+
+  /// 处理加号面板「拍摄」点击：调用 Ops.mediaCapture 并发送拍摄产物
+  Future<void> _handlePlusCapture(ComposerPlusActionPayload p) async {
+    try {
+      final out = await run(
+        Ops.mediaCapture,
+        const MediaCaptureInput(mode: CaptureMode.photo),
+      );
+      await _sendMediaFileMessage(
+        payload: p,
+        messageType: MessageType.image,
+        file: out.file,
+      );
+    } catch (e) {
+      emitFeedback('error', '发送拍摄照片失败：$e');
+    }
+  }
+
+  /// 处理加号面板「视频」点击：调用 Ops.mediaPickVideo 并发送选中视频
+  Future<void> _handlePlusPickVideo(ComposerPlusActionPayload p) async {
+    try {
+      final out = await run<void, MediaPickVideoOutput>(
+        Ops.mediaPickVideo,
+        null,
+      );
+      await _sendMediaFileMessage(
+        payload: p,
+        messageType: MessageType.video,
+        file: out.file,
+      );
+    } catch (e) {
+      emitFeedback('error', '发送视频失败：$e');
+    }
+  }
+
+  /// 处理加号面板「文件」点击：调用 Ops.filePick 并发送选中文件
+  Future<void> _handlePlusPickFile(ComposerPlusActionPayload p) async {
+    try {
+      final out = await run<void, FilePickOutput>(Ops.filePick, null);
+      await _sendMediaFileMessage(
+        payload: p,
+        messageType: MessageType.file,
+        file: out.file,
+      );
+    } catch (e) {
+      emitFeedback('error', '发送文件失败：$e');
+    }
   }
 }
 
