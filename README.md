@@ -2,7 +2,7 @@
 
 > 基于环信官方 **Flutter 5.x SDK（`im_flutter_sdk ^5.1.0`）** 从头自研的即时通讯 UI 组件库，面向 Flutter 3+ / Dart 开发者，提供开箱即用的会话列表、单聊、群聊、通讯录、好友申请及七类常用消息能力，同时开放五档 UI 定制、四档行为介入与插件化扩展架构。
 
-- **当前版本**：`0.2.4`（语义化版本管理，与环信 SDK 的 `5.x` 版本独立）
+- **当前版本**：`0.2.5`（语义化版本管理，与环信 SDK 的 `5.x` 版本独立）
 - **Flutter Package 名称**：`emkit`（位于本仓库 `emkit/` 目录）
 - **核心设计主色**：翡翠绿 `#0E8A78`（浅灰绿背景 `#F2F5F4`、纯白卡片 `#FFFFFF`）
 
@@ -94,7 +94,7 @@ dependencies:
     git:
       url: https://github.com/Easemob-Community/easemob-uikit-flutter5.x.git
       path: emkit
-      ref: 0.2.4 # 或指定分支名，如 feat/phase1-flutter
+      ref: 0.2.5 # 或指定分支名，如 feat/phase1-flutter
 ```
 
 ### 方式二：本地 Path 集成（开发联调推荐）
@@ -320,8 +320,51 @@ EmKit.instance.attachmentDownloadProgress.addListener(() {
 
 ---
 
-## 十、文档导航
+## 十、运行本仓库 Demo 与配套 AppServer
+
+本仓库根目录内置完整可运行的集成示例工程 [`demo/`](./demo/)（依赖本地 `../emkit` 路径，展示完整登录/注册、Token 自动续期、用户资料同步、模糊搜索加好友、群组管理及七类消息端到端体验）。
+
+### 1. 启动配套 AppServer（`server-demo`）
+
+Demo 的账号注册、登录鉴权与环信 IM Token 签发由配套服务端仓库 **[Easemob-Community/server-demo](https://github.com/Easemob-Community/server-demo)** 提供，其核心能力包括：
+
+- **业务账号与登录态**：提供 `/api/register`、`/api/login` 及 JWT `sessionToken` 会话鉴权；
+- **环信 IM Token 签发与续期**：服务端安全持有环信 REST `Client ID / Client Secret`，自动创建环信用户并签发/续签 IM Token（`/api/easemob/token`）；
+- **用户资料与搜索能力**：提供个人资料查询/修改与用户模糊搜索，供 Demo 覆盖 `userProvider` 与 `Ops.contactSearchUser`；
+- **声网 RTC Token 下发**：预留音视频通话扩展所需的 RTC Token 与 UID 映射接口。
+
+**3 步本地启动 `server-demo`：**
+
+```bash
+# 1. 克隆配套 AppServer 仓库
+git clone https://github.com/Easemob-Community/server-demo.git
+cd server-demo
+
+# 2. 复制环境变量模板并填入你的环信 AppKey / Client ID / Client Secret
+cp .env.example .env
+
+# 3. 安装依赖并启动服务（默认监听 http://localhost:3000）
+npm install && npm run dev
+```
+
+### 2. 运行 Flutter Demo
+
+确保 `server-demo` 已在本地 `3000` 端口运行后，在当前仓库根目录执行：
+
+```bash
+cd demo && flutter pub get && flutter run
+```
+
+> **模拟器访问本地 AppServer 地址说明**（已在 `demo/lib/easemob_config.dart` 中自动适配）：
+> - **iOS 模拟器 / 桌面端**：默认请求 `http://127.0.0.1:3000`；
+> - **Android 模拟器**：默认请求 `http://10.0.2.2:3000`（Android 模拟器访问宿主机回环地址的映射网关）；
+> - **真机联调**：请将 `demo/lib/easemob_config.dart` 中的 `serverDemoBaseUrl` 改为宿主机局域网 IP（如 `http://192.168.x.x:3000`），并确保手机与电脑处于同一局域网。
+
+---
+
+## 十一、文档导航
 
 - **深度自定义与插件开发指南**：[./docs/customization.md](./docs/customization.md)（五档 UI 定制、四档行为介入、消息管道与位置静态地图卡片端到端案例、流程编排与 `EmKitPlugin` 插件开发）
+- **内置可运行示例工程**：[./demo/](./demo/)（集成 `emkit` 与 `server-demo` 的完整宿主 Demo）
 - **版本变更日志**：[./emkit/CHANGELOG.md](./emkit/CHANGELOG.md)
 - **Package 说明**：[./emkit/README.md](./emkit/README.md)

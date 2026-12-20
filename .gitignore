@@ -1,0 +1,32 @@
+# 通用系统与编辑器产物
+.DS_Store
+.idea/
+.vscode/
+*.iml
+*.log
+.env
+
+# Demo 构建与依赖产物
+demo/build/
+demo/.dart_tool/
+demo/.flutter-plugins
+demo/.flutter-plugins-dependencies
+demo/ios/Pods/
+demo/ios/.symlinks/
+demo/ios/Flutter/ephemeral/
+demo/ios/Flutter/.last_build_id
+demo/ios/Flutter/Flutter.podspec
+demo/ios/Flutter/Generated.xcconfig
+demo/ios/Flutter/flutter_export_environment.sh
+demo/ios/Runner/GeneratedPluginRegistrant.h
+demo/ios/Runner/GeneratedPluginRegistrant.m
+demo/android/.gradle/
+demo/android/app/debug/
+demo/android/app/profile/
+demo/android/app/release/
+
+# emkit 构建与依赖产物
+emkit/build/
+emkit/.dart_tool/
+emkit/.flutter-plugins
+emkit/.flutter-plugins-dependencies

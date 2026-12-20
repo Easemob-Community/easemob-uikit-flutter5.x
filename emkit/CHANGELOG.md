@@ -1,5 +1,19 @@
 # 更新日志（CHANGELOG）
 
+## 0.2.5 - 2026-12-20
+
+- **修改人**：Flutter 端研发工程师（Antigravity）
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.5`（由 `0.2.4` 升级）
+- **修改内容**：
+  1. **仓库内集成完整 Flutter Demo（`demo/`）**：
+     - 将独立 `flutter-demo` 工程源码与配置迁移合并至本仓库 `demo/` 目录，剔除 `.git`、`build`、`.dart_tool`、`ios/Pods`、`ios/.symlinks`、`ios/Flutter/ephemeral`、`android/.gradle`、`.env`、`.DS_Store` 等构建产物与敏感文件。
+     - 将 `demo/pubspec.yaml` 中的本地 `emkit` 依赖路径调整为 `../emkit`，并在仓库根目录新增 `.gitignore` 统一忽略 `demo/` 与 `emkit/` 构建及平台依赖产物。
+  2. **补全 Demo 与配套 AppServer 启动文档（`README.md`）**：
+     - 新增「运行本仓库 Demo 与配套 AppServer」章节，给出 `cd demo && flutter pub get && flutter run` 运行方式；
+     - 明确关联配套服务端仓库 `https://github.com/Easemob-Community/server-demo`，补充其提供的业务能力、3 步本地启动流程及 iOS 模拟器（`127.0.0.1:3000`）/ Android 模拟器（`10.0.2.2:3000`）地址说明。
+  3. **全量验证**：`emkit` 执行 `flutter test`（38/38 全通过）与 `flutter analyze`（0 issues）；`demo` 执行 `flutter pub get`、`flutter analyze`（0 issues）与 `flutter test` 全部通过。
+
 ## 0.2.4 - 2026-12-20
 
 - **修改人**：Flutter 端研发工程师（Antigravity）
