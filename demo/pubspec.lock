@@ -47,7 +47,28 @@ packages:
       path: "../emkit"
       relative: true
     source: path
-    version: "0.2.5"
+    version: "0.3.0"
+  emkit_reaction:
+    dependency: "direct main"
+    description:
+      path: "../emkit_reaction"
+      relative: true
+    source: path
+    version: "0.3.0"
+  emkit_thread:
+    dependency: "direct main"
+    description:
+      path: "../emkit_thread"
+      relative: true
+    source: path
+    version: "0.3.0"
+  emkit_translate:
+    dependency: "direct main"
+    description:
+      path: "../emkit_translate"
+      relative: true
+    source: path
+    version: "0.3.0"
   fake_async:
     dependency: transitive
     description:

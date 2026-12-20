@@ -1,5 +1,32 @@
 # 更新日志（CHANGELOG）
 
+## 0.3.0 - 2026-12-20
+
+- **修改人**：Flutter 端研发工程师（Antigravity）
+- **修改时间**：2026-12-20
+- **修改版本**：`0.3.0`（由 `0.2.5` 升级，对齐 `catalog v0.2.0` 二期契约）
+- **修改内容**：
+  1. **核心层与 `im_flutter_sdk 5.1.0` 二期全量适配（`emkit`）**：
+     - 同步 `catalog.dart`（`v0.2.0`），支持 `MessageType.combine`（`CombineMessageBody` / `fetchCombineMessageDetail`）与会话列表 `[聊天记录]` 摘要；
+     - 扩展 `EmDataLayer`：`ext['msgQuote']` 解析与序列化、编辑态（`isEdited`/`editedAt`）、置顶消息表、表情回应表、群话题概览表、译文缓存以及聊天页多选/引用/高亮交互态；
+     - 升级 `SlotIds` 渲染机制支持同一插槽注册多个 Widget 渲染器有序叠加，互不覆盖；`EmPluginApi` 新增 `addBeforeSendMiddleware` 与 `addAfterReceiveMiddleware`；
+     - 注册并实现全部二期默认 Op：`message.edit`、`message.pin` / `unpin` / `loadPinned`、`message.forward` / `forwardCombine` / `downloadCombine`、`message.report`（注：`im_flutter_sdk 5.1.0` 暂未提供 `reportMessage` API，核心层预留标准 Op 支持宿主 `override`）、`message.reactionAdd` / `reactionRemove` / `reactionList` / `reactionDetail`、`message.translate`、`thread.create` / `loadList` / `fetchDetail` / `updateName` / `leave` / `destroy`；
+     - 补全 SDK 事件监听：`onMessageContentChanged`、`onMessagePinChanged`、`onMessageReactionDidChange` 与 `ChatThreadEventHandler`，幂等刷新 `DataLayer` 并派发对应 `EventNames.*`。
+  2. **5 个二期 Kit 内置插件（默认加载，支持宿主通过 `replaces` 替换）**：
+     - `builtin.quote`：输入框上方引用预览条、`beforeSend` 写入 `ext['msgQuote']`、气泡顶引用块与点击跳转高亮原消息；
+     - `builtin.edit`：己方文本消息编辑弹窗、`Ops.messageEdit` 与气泡下方「已编辑」标注；
+     - `builtin.pin`：长按置顶/取消置顶、`chat.banner` 置顶横幅与 `EmPinnedMessagesPage`；
+     - `builtin.forward`：单条转发、多选复选框与底部批量工具栏（逐条转发/合并转发/批量删除）、`EmCombineBubble` 合并转发卡片、`EmCombineDetailPage` 与 `EmForwardTargetPage`；
+     - `builtin.report`：`EmReportMessagePage` 举报原因选择页与 `Ops.messageReport`。
+  3. **3 个独立 Flutter 插件 Package（仓库根目录与 `emkit/` 同级，仅依赖 `emkit`）**：
+     - `emkit_reaction`（`plugin.reaction`）：快捷表情栏、气泡下方回应胶囊（计数/高亮/点击切换）与回应成员详情弹窗；
+     - `emkit_thread`（`plugin.thread`）：群消息话题入口条、群详情「群话题」入口、`EmThreadListPage` 与 `EmThreadChatPage`；
+     - `emkit_translate`（`plugin.translate`）：支持 `translateProvider` 自定义接管与 `fallbackProvider` 演示回退（默认走环信 SDK，未开通时优雅提示），提供气泡下方译文卡片（含收起按钮）。
+  4. **Demo 完整接入（`demo/`）**：
+     - `demo/pubspec.yaml` 引入 `emkit_reaction`、`emkit_thread`、`emkit_translate` 并在 `demo/lib/main.dart` 显式注入 `plugins: [...]`；
+     - 在 `ChatOptions.withAppKey` 中开启 `dataSyncType`（会话 + 联系人 + 已加入群组同步）。
+  5. **全量验证**：`emkit`（44/44）、`emkit_reaction`（1/1）、`emkit_thread`（1/1）、`emkit_translate`（2/2）、`demo`（3/3）全部通过 `flutter pub get && flutter analyze && flutter test`（0 issues）。
+
 ## 0.2.5 - 2026-12-20
 
 - **修改人**：Flutter 端研发工程师（Antigravity）

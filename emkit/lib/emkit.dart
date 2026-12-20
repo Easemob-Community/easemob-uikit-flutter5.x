@@ -21,10 +21,11 @@ export 'src/core/em_plugin.dart';
 export 'src/core/em_data_layer.dart';
 export 'src/core/em_kit.dart';
 
-// 一期内置插件
+// 一期 & 二期内置插件
 export 'src/plugins/builtin_plugins.dart';
+export 'src/plugins/phase2_builtin_plugins.dart';
 
-// 一期核心 Flutter Widget 页面与主题组件
+// 一期 & 二期核心 Flutter Widget 页面与主题组件
 export 'src/utils/contact_index_helper.dart';
 export 'src/ui/em_theme.dart';
 export 'src/ui/em_rich_bubbles.dart';
@@ -34,6 +35,7 @@ export 'src/ui/em_chat_page.dart';
 export 'src/ui/em_contact_pages.dart';
 export 'src/ui/em_group_pages.dart';
 export 'src/ui/em_step_pages.dart';
+export 'src/ui/em_phase2_pages.dart';
 export 'src/ui/em_kit_host.dart';
 
 // 保留早期 Spike 兼容导出（不破坏历史测试）

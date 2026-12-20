@@ -25,8 +25,13 @@ demo/android/app/debug/
 demo/android/app/profile/
 demo/android/app/release/
 
-# emkit 构建与依赖产物
+# emkit 及独立插件包构建与依赖产物
 emkit/build/
 emkit/.dart_tool/
 emkit/.flutter-plugins
 emkit/.flutter-plugins-dependencies
+emkit_*/build/
+emkit_*/.dart_tool/
+emkit_*/.flutter-plugins
+emkit_*/.flutter-plugins-dependencies
+emkit_*/pubspec.lock

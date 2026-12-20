@@ -548,16 +548,25 @@ class _EmGroupDetailPageState extends State<EmGroupDetailPage> {
                   },
                 ),
                 const Divider(height: 1, indent: 56, color: EmColors.line),
-                // 后续期入口：群话题
+                // 群话题入口（已安装 emkit_thread 插件时由意图路由打开话题列表，否则提示未开放）
                 ListTile(
+                  key: const Key('em_group_threads_tile'),
                   leading: const Icon(Icons.forum_outlined, color: EmColors.indigo),
                   title: const Text(
                     '群话题',
                     style: TextStyle(color: EmColors.ink, fontWeight: FontWeight.w500),
                   ),
                   trailing: const Icon(Icons.chevron_right, color: EmColors.muted),
-                  onTap: () =>
-                      _kit.emitFeatureUnavailable(FeatureIds.messageThread),
+                  onTap: () {
+                    if (_kit.intents.hasBinding(Intents.groupDetailThreadsTap)) {
+                      _kit.intents.emit(
+                        Intents.groupDetailThreadsTap,
+                        GroupDetailThreadsTapPayload(groupId: widget.groupId),
+                      );
+                    } else {
+                      _kit.emitFeatureUnavailable(FeatureIds.messageThread);
+                    }
+                  },
                 ),
               ],
             ),

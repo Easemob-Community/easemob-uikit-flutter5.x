@@ -1,0 +1,19 @@
+name: emkit_translate
+description: "环信 UIKit 5.x Flutter 消息翻译独立插件（plugin.translate）"
+version: 0.3.0
+publish_to: none
+
+environment:
+  sdk: ^3.9.2
+  flutter: ">=1.17.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  emkit:
+    path: ../emkit
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0

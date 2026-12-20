@@ -1,6 +1,11 @@
 # 环信 UIKit 5.x Flutter 自定义与扩展指南（`emkit`）
 
-> 本文档面向需要深度定制界面样式、消息渲染、业务交互流程或开发独立扩展插件的 Flutter 开发者。所有示例均基于 `emkit 0.2.4` 真实公开 API 编写，完全自包含。
+> 本文档面向需要深度定制界面样式、消息渲染、业务交互流程或开发独立扩展插件的 Flutter 开发者。所有示例均基于 `emkit 0.3.0` 真实公开 API 编写，完全自包含。
+>
+> **v0.3.0 二期能力提示**：
+> - `SlotIds` 现已支持同一插槽注册多个 Widget 渲染器并按注册顺序纵向叠加（例如 `message.bubbleBottom` 可同时叠加已编辑标注、表情回应胶囊、群话题入口条与译文卡片，互不覆盖）；
+> - 二期 5 个内置插件（`builtin.quote` / `builtin.edit` / `builtin.pin` / `builtin.forward` / `builtin.report`）默认加载，宿主均可通过自定义插件声明 `replaces: [BuiltinPluginIds.*]` 无缝替换；
+> - 3 个独立插件包（`emkit_reaction` / `emkit_thread` / `emkit_translate`）按需引入后在 `EmKitConfig(plugins: [...])` 中显式注入即可生效。
 
 ---
 

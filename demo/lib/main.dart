@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:emkit/emkit.dart';
+import 'package:emkit_reaction/emkit_reaction.dart';
+import 'package:emkit_thread/emkit_thread.dart';
+import 'package:emkit_translate/emkit_translate.dart';
 import 'package:flutter/material.dart' hide ConnectionState;
 import 'package:im_flutter_sdk/im_flutter_sdk.dart' as em;
 
@@ -17,18 +20,32 @@ final GlobalKey<ScaffoldMessengerState> appMessengerKey =
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // 1. 宿主负责初始化环信 5.x SDK
+  // 1. 宿主负责初始化环信 5.x SDK（开启会话、联系人与已加入群组同步）
   await em.ChatClient.getInstance.init(
-    em.ChatOptions.withAppKey(EasemobConfig.appKey),
+    em.ChatOptions.withAppKey(
+      EasemobConfig.appKey,
+      dataSyncType: em.ChatDataSyncType.conversations |
+          em.ChatDataSyncType.contacts |
+          em.ChatDataSyncType.joinedGroups,
+    ),
   );
   await em.ChatClient.getInstance.startCallback();
 
-  // 2. 将已初始化的 SDK 与配置注入 emkit
+  // 2. 将已初始化的 SDK 与配置注入 emkit（显式注入二期独立插件：表情回应、群话题、消息翻译）
   EmKit.instance.setup(
     em.ChatClient.getInstance,
     EmKitConfig(
       tokenProvider: AppServerService.instance.fetchToken,
       navAdapter: FlutterNavAdapter(navigatorKey: appNavigatorKey),
+      plugins: [
+        EmReactionPlugin(),
+        EmThreadPlugin(),
+        // 翻译插件优先走环信 SDK，控制台未开通翻译服务时自动回退示例译文方便演示
+        EmTranslatePlugin(
+          targetLanguage: 'zh-Hans',
+          fallbackProvider: (text, lang) async => '【示例译文($lang)】$text',
+        ),
+      ],
     ),
   );
 

@@ -1,9 +1,165 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:im_flutter_sdk/im_flutter_sdk.dart' as em;
 
 import '../generated/catalog.dart';
 import 'em_action.dart';
+
+/// 解析消息扩展字段中的 msgQuote 引用元数据。
+QuoteRef? parseQuoteRefFromExt(Map<String, String> ext) {
+  final raw = ext['msgQuote'];
+  if (raw == null || raw.isEmpty) return null;
+  try {
+    final decoded = jsonDecode(raw);
+    if (decoded is! Map) return null;
+    final msgId = decoded['msgID']?.toString() ?? decoded['msgId']?.toString() ?? '';
+    if (msgId.isEmpty) return null;
+    final msgSender = decoded['msgSender']?.toString() ?? '';
+    final msgPreview = decoded['msgPreview']?.toString() ?? '';
+    final rawType = decoded['msgType']?.toString() ?? 'text';
+    final msgType = MessageType.values.firstWhere(
+      (t) => t.value == rawType,
+      orElse: () => MessageType.text,
+    );
+    return QuoteRef(
+      msgId: msgId,
+      msgSender: msgSender,
+      msgType: msgType,
+      msgPreview: msgPreview,
+    );
+  } catch (_) {
+    // 扩展字段格式不合法时忽略，避免影响正常消息渲染
+    return null;
+  }
+}
+
+/// 将 QuoteRef 序列化为跨端通用的 msgQuote JSON 字符串。
+String encodeQuoteRefToJson(QuoteRef quote) {
+  return jsonEncode(<String, dynamic>{
+    'msgID': quote.msgId,
+    'msgId': quote.msgId,
+    'msgSender': quote.msgSender,
+    'msgType': quote.msgType.value,
+    'msgPreview': quote.msgPreview,
+  });
+}
+
+/// 复制并局部更新不可变的 catalog [Message] 对象，避免手写遗漏二期字段。
+Message copyMessageWith(
+  Message source, {
+  String? messageId,
+  String? localId,
+  String? text,
+  Attachment? attachment,
+  Location? location,
+  UserCard? card,
+  CombineBody? combine,
+  QuoteRef? quote,
+  bool clearQuote = false,
+  bool? isEdited,
+  int? editedAt,
+  bool? isPinned,
+  List<ReactionItem>? reactions,
+  ChatThreadInfo? threadInfo,
+  bool clearThreadInfo = false,
+  TranslationResult? translation,
+  bool clearTranslation = false,
+  int? timestamp,
+  MessageStatus? status,
+  Map<String, String>? ext,
+}) {
+  return Message(
+    messageId: messageId ?? source.messageId,
+    localId: localId ?? source.localId,
+    conversationId: source.conversationId,
+    conversationType: source.conversationType,
+    from: source.from,
+    to: source.to,
+    type: source.type,
+    text: text ?? source.text,
+    attachment: attachment ?? source.attachment,
+    location: location ?? source.location,
+    card: card ?? source.card,
+    combine: combine ?? source.combine,
+    quote: clearQuote ? null : (quote ?? source.quote),
+    isEdited: isEdited ?? source.isEdited,
+    editedAt: editedAt ?? source.editedAt,
+    isPinned: isPinned ?? source.isPinned,
+    reactions: reactions ?? source.reactions,
+    threadInfo: clearThreadInfo ? null : (threadInfo ?? source.threadInfo),
+    translation: clearTranslation ? null : (translation ?? source.translation),
+    timestamp: timestamp ?? source.timestamp,
+    localTimestamp: source.localTimestamp,
+    status: status ?? source.status,
+    direction: source.direction,
+    ext: ext != null ? Map<String, String>.unmodifiable(ext) : source.ext,
+  );
+}
+
+/// 生成单条消息的简要预览文本（供引用预览、合并转发摘要、置顶横幅共用）。
+String formatMessagePreview(Message msg) {
+  switch (msg.type) {
+    case MessageType.text:
+      return msg.text ?? '';
+    case MessageType.image:
+      return '[图片]';
+    case MessageType.voice:
+      return '[语音]';
+    case MessageType.video:
+      return '[视频]';
+    case MessageType.file:
+      final name = msg.attachment?.fileName;
+      return name != null && name.isNotEmpty ? '[文件] $name' : '[文件]';
+    case MessageType.location:
+      final name = msg.location?.name;
+      return name != null && name.isNotEmpty ? '[位置] $name' : '[位置]';
+    case MessageType.userCard:
+      final name = msg.card?.nickname ?? msg.card?.userId ?? '';
+      return name.isNotEmpty ? '[名片] $name' : '[名片]';
+    case MessageType.combine:
+      return '[聊天记录]';
+  }
+}
+
+/// 将环信 SDK 的 ChatMessageReaction 映射为 catalog ReactionItem。
+ReactionItem sdkReactionToCatalog(em.ChatMessageReaction r) {
+  return ReactionItem(
+    reaction: r.reaction,
+    count: r.userCount,
+    isAddedBySelf: r.isAddedBySelf,
+    userList: List<String>.unmodifiable(r.userList),
+  );
+}
+
+/// 将环信 SDK 的 ChatThread 映射为 catalog ChatThreadInfo。
+ChatThreadInfo sdkThreadToCatalog(em.ChatThread t) {
+  // 解析话题最后一条消息预览
+  String? lastPreview;
+  String? lastFrom;
+  int? lastAt;
+  final last = t.lastMessage;
+  if (last != null) {
+    final mapped = sdkMessageToCatalog(last);
+    lastPreview = formatMessagePreview(mapped);
+    lastFrom = mapped.from;
+    lastAt = mapped.timestamp;
+  }
+  return ChatThreadInfo(
+    threadId: t.threadId,
+    threadName: t.threadName ?? '未命名话题',
+    parentId: t.parentId,
+    messageId: t.messageId,
+    ownerId: t.owner,
+    messageCount: t.messageCount,
+    memberCount: t.membersCount,
+    createdAt: t.createAt,
+    lastMessagePreview: lastPreview,
+    lastMessageFrom: lastFrom,
+    lastMessageAt: lastAt,
+  );
+}
 
 /// 将环信 SDK 的 ChatConversationType 转为 catalog ConversationType。
 ConversationType sdkConvTypeToCatalog(em.ChatConversationType type) {
@@ -39,17 +195,29 @@ Message sdkMessageToCatalog(
       ? ConversationType.group
       : ConversationType.single;
 
-  // 解析消息体类型、文本、附件、位置、名片
+  // 解析消息体类型、文本、附件、位置、名片、合并转发
   MessageType msgType = MessageType.text;
   String? text;
   Attachment? attachment;
   Location? location;
   UserCard? card;
+  CombineBody? combine;
+  TranslationResult? translation;
 
   final body = sdkMsg.body;
   if (body is em.ChatTextMessageBody) {
     msgType = MessageType.text;
     text = body.content;
+    // 若 SDK 文本体已携带译文映射，取首条写入 TranslationResult
+    final transMap = body.translations;
+    if (transMap != null && transMap.isNotEmpty) {
+      final first = transMap.entries.first;
+      translation = TranslationResult(
+        messageId: sdkMsg.msgId,
+        languageCode: first.key,
+        translatedText: first.value,
+      );
+    }
   } else if (body is em.ChatImageMessageBody) {
     msgType = MessageType.image;
     attachment = Attachment(
@@ -103,6 +271,13 @@ Message sdkMessageToCatalog(
       name: body.buildingName,
       address: body.address,
     );
+  } else if (body is em.CombineMessageBody) {
+    // 解析合并转发消息体
+    msgType = MessageType.combine;
+    combine = CombineBody(
+      title: body.title ?? '聊天记录',
+      summary: body.summary ?? '',
+    );
   } else if (body is em.ChatCustomMessageBody) {
     // 识别名片自定义消息
     if (body.event == MessageTypeIds.userCard) {
@@ -137,14 +312,24 @@ Message sdkMessageToCatalog(
     }
   }
 
-  // 将 attributes 安全转换为 Map<String, String>
+  // 将 attributes 安全转换为 Map<String, String>（Map/List 类型转为 JSON 字符串以保留 msgQuote 结构）
   final ext = <String, String>{};
   final rawAttr = sdkMsg.attributes;
   if (rawAttr != null) {
     for (final entry in rawAttr.entries) {
-      ext[entry.key] = entry.value?.toString() ?? '';
+      final v = entry.value;
+      if (v is Map || v is List) {
+        ext[entry.key] = jsonEncode(v);
+      } else {
+        ext[entry.key] = v?.toString() ?? '';
+      }
     }
   }
+
+  // 解析引用回复元数据
+  final quote = parseQuoteRefFromExt(ext);
+  // 识别编辑态
+  final isEdited = sdkMsg.isContentReplaced ? true : null;
 
   // 会话 ID：单聊取对端 ID，群聊取群 ID
   final convId = sdkMsg.conversationId ??
@@ -162,6 +347,10 @@ Message sdkMessageToCatalog(
     attachment: attachment,
     location: location,
     card: card,
+    combine: combine,
+    quote: quote,
+    isEdited: isEdited,
+    translation: translation,
     timestamp: sdkMsg.serverTime > 0 ? sdkMsg.serverTime : sdkMsg.localTime,
     localTimestamp: sdkMsg.localTime,
     status: status,
@@ -440,7 +629,35 @@ class EmDataLayer {
     _activeConversationType = null;
     _messagesById.clear();
     _localToServerId.clear();
+    quotingMessage.value = null;
+    multiSelectMode.value = false;
+    selectedMessageIds.value = const <String>{};
+    highlightedMessageId.value = null;
     _notifyMessages();
+  }
+
+  /// 将内存缓存的置顶/回应/话题/译文信息合并到消息对象上
+  Message _enrichMessage(Message msg) {
+    final pinned = isMessagePinned(msg.conversationId, msg.messageId);
+    final cachedReactions = _reactionsByMsg[msg.messageId];
+    final cachedThread = getThreadForMessage(msg.messageId);
+    final cachedTranslation = _translationsByMsg[msg.messageId];
+    final parsedQuote = msg.quote ?? parseQuoteRefFromExt(msg.ext);
+    if (!pinned &&
+        cachedReactions == null &&
+        cachedThread == null &&
+        cachedTranslation == null &&
+        parsedQuote == msg.quote) {
+      return msg;
+    }
+    return copyMessageWith(
+      msg,
+      quote: parsedQuote,
+      isPinned: pinned || (msg.isPinned ?? false) ? true : msg.isPinned,
+      reactions: msg.reactions ?? cachedReactions,
+      threadInfo: msg.threadInfo ?? cachedThread,
+      translation: msg.translation ?? cachedTranslation,
+    );
   }
 
   /// 幂等写入单条消息（如果属于当前活跃窗口则进入窗口；否则忽略）
@@ -452,7 +669,7 @@ class EmDataLayer {
         message.conversationId != _activeConversationId) {
       return;
     }
-    _messagesById[message.messageId] = message;
+    _messagesById[message.messageId] = _enrichMessage(message);
     _notifyMessages();
   }
 
@@ -465,7 +682,7 @@ class EmDataLayer {
           m.conversationId != _activeConversationId) {
         continue;
       }
-      _messagesById[m.messageId] = m;
+      _messagesById[m.messageId] = _enrichMessage(m);
     }
     _notifyMessages();
   }
@@ -485,25 +702,317 @@ class EmDataLayer {
   void markMessageFailed(String localId) {
     final old = _messagesById[localId];
     if (old == null) return;
-    _messagesById[localId] = Message(
-      messageId: old.messageId,
-      localId: old.localId,
-      conversationId: old.conversationId,
-      conversationType: old.conversationType,
-      from: old.from,
-      to: old.to,
-      type: old.type,
-      text: old.text,
-      attachment: old.attachment,
-      location: old.location,
-      card: old.card,
-      timestamp: old.timestamp,
-      localTimestamp: old.localTimestamp,
-      status: MessageStatus.failed,
-      direction: old.direction,
-      ext: old.ext,
-    );
+    _messagesById[localId] = copyMessageWith(old, status: MessageStatus.failed);
     _notifyMessages();
+  }
+
+  // ==================== 二期扩展数据：置顶 / 回应 / 话题 / 译文 / 聊天交互态 ====================
+
+  // 会话置顶消息表（conversationId -> List<PinnedMessageInfo>）
+  final Map<String, List<PinnedMessageInfo>> _pinnedByConv = {};
+  final StreamController<Map<String, List<PinnedMessageInfo>>> _pinnedController =
+      StreamController<Map<String, List<PinnedMessageInfo>>>.broadcast();
+
+  /// 置顶消息变更流
+  Stream<Map<String, List<PinnedMessageInfo>>> get pinnedStream =>
+      _pinnedController.stream;
+
+  /// 获取指定会话的置顶消息列表
+  List<PinnedMessageInfo> getPinnedMessages(String conversationId) {
+    return List<PinnedMessageInfo>.unmodifiable(
+      _pinnedByConv[conversationId] ?? const [],
+    );
+  }
+
+  /// 判断某消息是否已置顶
+  bool isMessagePinned(String conversationId, String messageId) {
+    final list = _pinnedByConv[conversationId];
+    if (list == null) return false;
+    return list.any((p) => p.messageId == messageId);
+  }
+
+  /// 全量设置指定会话的置顶消息列表，并同步更新活跃消息的 isPinned 字段
+  void setPinnedMessages(String conversationId, List<PinnedMessageInfo> items) {
+    _pinnedByConv[conversationId] = List<PinnedMessageInfo>.from(items);
+    final pinnedIds = items.map((e) => e.messageId).toSet();
+    bool msgChanged = false;
+    for (final entry in _messagesById.entries.toList()) {
+      if (entry.value.conversationId == conversationId) {
+        final nextPinned = pinnedIds.contains(entry.key);
+        if ((entry.value.isPinned ?? false) != nextPinned) {
+          _messagesById[entry.key] =
+              copyMessageWith(entry.value, isPinned: nextPinned);
+          msgChanged = true;
+        }
+      }
+    }
+    _notifyPinned();
+    if (msgChanged) _notifyMessages();
+  }
+
+  /// 幂等新增一条置顶消息
+  void addPinnedMessage(PinnedMessageInfo info) {
+    final list = _pinnedByConv.putIfAbsent(info.conversationId, () => []);
+    list.removeWhere((p) => p.messageId == info.messageId);
+    list.insert(0, info);
+    final msg = _messagesById[info.messageId];
+    if (msg != null) {
+      _messagesById[info.messageId] = copyMessageWith(msg, isPinned: true);
+      _notifyMessages();
+    }
+    _notifyPinned();
+  }
+
+  /// 移除一条置顶消息
+  void removePinnedMessage(String conversationId, String messageId) {
+    final list = _pinnedByConv[conversationId];
+    list?.removeWhere((p) => p.messageId == messageId);
+    final msg = _messagesById[messageId];
+    if (msg != null) {
+      _messagesById[messageId] = copyMessageWith(msg, isPinned: false);
+      _notifyMessages();
+    }
+    _notifyPinned();
+  }
+
+  void _notifyPinned() {
+    if (!_pinnedController.isClosed) {
+      _pinnedController.add(
+        Map<String, List<PinnedMessageInfo>>.unmodifiable(
+          _pinnedByConv.map(
+            (k, v) => MapEntry(k, List<PinnedMessageInfo>.unmodifiable(v)),
+          ),
+        ),
+      );
+    }
+  }
+
+  // 消息表情回应表（messageId -> List<ReactionItem>）
+  final Map<String, List<ReactionItem>> _reactionsByMsg = {};
+  final StreamController<Map<String, List<ReactionItem>>> _reactionController =
+      StreamController<Map<String, List<ReactionItem>>>.broadcast();
+
+  /// 表情回应变更流
+  Stream<Map<String, List<ReactionItem>>> get reactionStream =>
+      _reactionController.stream;
+
+  /// 获取某条消息的表情回应列表
+  List<ReactionItem> getReactions(String messageId) {
+    return List<ReactionItem>.unmodifiable(
+      _reactionsByMsg[messageId] ?? const [],
+    );
+  }
+
+  /// 幂等更新某条消息的表情回应列表，并同步刷新活跃消息对象
+  void setReactions(String messageId, List<ReactionItem> items) {
+    final filtered = items.where((r) => r.count > 0).toList();
+    if (filtered.isEmpty) {
+      _reactionsByMsg.remove(messageId);
+    } else {
+      _reactionsByMsg[messageId] = filtered;
+    }
+    final msg = _messagesById[messageId];
+    if (msg != null) {
+      _messagesById[messageId] = copyMessageWith(
+        msg,
+        reactions: List<ReactionItem>.unmodifiable(filtered),
+      );
+      _notifyMessages();
+    }
+    if (!_reactionController.isClosed) {
+      _reactionController.add(
+        Map<String, List<ReactionItem>>.unmodifiable(_reactionsByMsg),
+      );
+    }
+  }
+
+  // 群话题概览表（threadId -> ChatThreadInfo，以及 messageId -> threadId 索引）
+  final Map<String, ChatThreadInfo> _threadsById = {};
+  final Map<String, String> _msgIdToThreadId = {};
+  final StreamController<List<ChatThreadInfo>> _threadController =
+      StreamController<List<ChatThreadInfo>>.broadcast();
+
+  /// 群话题列表变更流
+  Stream<List<ChatThreadInfo>> get threadStream => _threadController.stream;
+
+  /// 获取指定群组的全部话题（按创建时间降序）
+  List<ChatThreadInfo> getThreadsForGroup(String groupId) {
+    final list = _threadsById.values
+        .where((t) => t.parentId == groupId)
+        .toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return List<ChatThreadInfo>.unmodifiable(list);
+  }
+
+  /// 按 threadId 获取话题详情缓存
+  ChatThreadInfo? getThread(String threadId) => _threadsById[threadId];
+
+  /// 按父消息 messageId 获取关联话题
+  ChatThreadInfo? getThreadForMessage(String messageId) {
+    final tid = _msgIdToThreadId[messageId];
+    return tid != null ? _threadsById[tid] : null;
+  }
+
+  /// 幂等写入话题概览并同步更新对应父消息的 threadInfo
+  void upsertThread(ChatThreadInfo info) {
+    _threadsById[info.threadId] = info;
+    if (info.messageId.isNotEmpty) {
+      _msgIdToThreadId[info.messageId] = info.threadId;
+      final msg = _messagesById[info.messageId];
+      if (msg != null) {
+        _messagesById[info.messageId] =
+            copyMessageWith(msg, threadInfo: info);
+        _notifyMessages();
+      }
+    }
+    _notifyThreads();
+  }
+
+  /// 批量写入话题概览
+  void upsertThreads(List<ChatThreadInfo> items) {
+    for (final info in items) {
+      _threadsById[info.threadId] = info;
+      if (info.messageId.isNotEmpty) {
+        _msgIdToThreadId[info.messageId] = info.threadId;
+        final msg = _messagesById[info.messageId];
+        if (msg != null) {
+          _messagesById[info.messageId] =
+              copyMessageWith(msg, threadInfo: info);
+        }
+      }
+    }
+    _notifyMessages();
+    _notifyThreads();
+  }
+
+  /// 移除已解散的话题
+  void removeThread(String threadId) {
+    final old = _threadsById.remove(threadId);
+    if (old != null) {
+      _msgIdToThreadId.remove(old.messageId);
+      final msg = _messagesById[old.messageId];
+      if (msg != null) {
+        _messagesById[old.messageId] =
+            copyMessageWith(msg, clearThreadInfo: true);
+        _notifyMessages();
+      }
+      _notifyThreads();
+    }
+  }
+
+  void _notifyThreads() {
+    if (!_threadController.isClosed) {
+      _threadController.add(List<ChatThreadInfo>.unmodifiable(_threadsById.values));
+    }
+  }
+
+  // 消息译文缓存（messageId -> TranslationResult）
+  final Map<String, TranslationResult> _translationsByMsg = {};
+  final StreamController<Map<String, TranslationResult>> _translationController =
+      StreamController<Map<String, TranslationResult>>.broadcast();
+
+  /// 消息译文变更流
+  Stream<Map<String, TranslationResult>> get translationStream =>
+      _translationController.stream;
+
+  /// 获取某条消息的译文缓存
+  TranslationResult? getTranslation(String messageId) =>
+      _translationsByMsg[messageId];
+
+  /// 写入某条消息的译文并同步更新活跃消息对象
+  void setTranslation(TranslationResult result) {
+    _translationsByMsg[result.messageId] = result;
+    final msg = _messagesById[result.messageId];
+    if (msg != null) {
+      _messagesById[result.messageId] =
+          copyMessageWith(msg, translation: result);
+      _notifyMessages();
+    }
+    if (!_translationController.isClosed) {
+      _translationController.add(
+        Map<String, TranslationResult>.unmodifiable(_translationsByMsg),
+      );
+    }
+  }
+
+  /// 收起/清除某条消息的译文展示
+  void clearTranslation(String messageId) {
+    if (_translationsByMsg.remove(messageId) == null) return;
+    final msg = _messagesById[messageId];
+    if (msg != null) {
+      _messagesById[messageId] = copyMessageWith(msg, clearTranslation: true);
+      _notifyMessages();
+    }
+    if (!_translationController.isClosed) {
+      _translationController.add(
+        Map<String, TranslationResult>.unmodifiable(_translationsByMsg),
+      );
+    }
+  }
+
+  /// 更新已编辑消息的文本与编辑态
+  void markMessageEdited(String messageId, String newText, int editedAt) {
+    final msg = findMessage(messageId);
+    if (msg == null) return;
+    final updated = copyMessageWith(
+      msg,
+      text: newText,
+      isEdited: true,
+      editedAt: editedAt,
+    );
+    _messagesById[updated.messageId] = updated;
+    _notifyMessages();
+  }
+
+  // ---- 聊天页交互态（由内置插件与聊天页协同读写） ----
+
+  /// 当前正在引用回复的消息
+  final ValueNotifier<Message?> quotingMessage = ValueNotifier<Message?>(null);
+
+  /// 当前是否处于消息多选模式
+  final ValueNotifier<bool> multiSelectMode = ValueNotifier<bool>(false);
+
+  /// 多选模式下已勾选的消息 ID 集合
+  final ValueNotifier<Set<String>> selectedMessageIds =
+      ValueNotifier<Set<String>>(const <String>{});
+
+  /// 点击引用块跳转时临时高亮的原消息 ID
+  final ValueNotifier<String?> highlightedMessageId =
+      ValueNotifier<String?>(null);
+
+  /// 进入多选模式并可选预选一条消息
+  void enterMultiSelectMode({String? initialMessageId}) {
+    multiSelectMode.value = true;
+    selectedMessageIds.value = initialMessageId != null
+        ? <String>{initialMessageId}
+        : const <String>{};
+  }
+
+  /// 切换勾选某条消息
+  void toggleMessageSelection(String messageId) {
+    final next = Set<String>.from(selectedMessageIds.value);
+    if (next.contains(messageId)) {
+      next.remove(messageId);
+    } else {
+      next.add(messageId);
+    }
+    selectedMessageIds.value = Set<String>.unmodifiable(next);
+  }
+
+  /// 退出多选模式并清空已选集合
+  void exitMultiSelectMode() {
+    multiSelectMode.value = false;
+    selectedMessageIds.value = const <String>{};
+  }
+
+  /// 触发短暂高亮指定原消息（例如点击引用块跳转）
+  void highlightMessage(String messageId) {
+    highlightedMessageId.value = messageId;
+    Future<void>.delayed(const Duration(seconds: 2), () {
+      if (highlightedMessageId.value == messageId) {
+        highlightedMessageId.value = null;
+      }
+    });
   }
 
   /// 从活跃窗口移除指定消息（删除或撤回）
@@ -704,11 +1213,28 @@ class EmDataLayer {
     _groups.clear();
     _groupMembers.clear();
     _users.clear();
+    _pinnedByConv.clear();
+    _reactionsByMsg.clear();
+    _threadsById.clear();
+    _msgIdToThreadId.clear();
+    _translationsByMsg.clear();
+    quotingMessage.value = null;
+    multiSelectMode.value = false;
+    selectedMessageIds.value = const <String>{};
+    highlightedMessageId.value = null;
     _notifyConversations();
     _notifyMessages();
     _notifyContacts();
     _notifyRequests();
     _notifyGroups();
+    _notifyPinned();
+    _notifyThreads();
+    if (!_reactionController.isClosed) {
+      _reactionController.add(const {});
+    }
+    if (!_translationController.isClosed) {
+      _translationController.add(const {});
+    }
     if (!_userController.isClosed) {
       _userController.add(const {});
     }

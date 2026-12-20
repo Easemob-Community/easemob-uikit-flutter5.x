@@ -7,8 +7,9 @@ import '../nav_adapter.dart';
 import '../ui/em_rich_bubbles.dart';
 import '../ui/em_step_pages.dart';
 import '../ui/em_theme.dart';
+import 'phase2_builtin_plugins.dart';
 
-/// 构建一期默认加载的全部内置插件列表。
+/// 构建默认加载的全部内置插件列表（一期 6 个 + 二期 5 个）。
 /// 第三方插件可通过 `replaces` 或直接替换内置插件的能力而不会触发冲突错误。
 List<EmKitPlugin> createBuiltinPlugins(EmKit kit) {
   return [
@@ -18,6 +19,12 @@ List<EmKitPlugin> createBuiltinPlugins(EmKit kit) {
     BuiltinMediaPlugin(kit),
     BuiltinFilePlugin(kit),
     BuiltinVoicePlugin(kit),
+    // 二期内置插件
+    BuiltinQuotePlugin(kit),
+    BuiltinEditPlugin(kit),
+    BuiltinPinPlugin(kit),
+    BuiltinForwardPlugin(kit),
+    BuiltinReportPlugin(kit),
   ];
 }
 

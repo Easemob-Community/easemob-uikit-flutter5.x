@@ -169,6 +169,16 @@ class _EmPluginApiImpl implements EmPluginApi {
   }
 
   @override
+  void addBeforeSendMiddleware(EmBeforeSendMiddleware middleware) {
+    _kit.addBeforeSendMiddleware(middleware);
+  }
+
+  @override
+  void addAfterReceiveMiddleware(EmAfterReceiveMiddleware middleware) {
+    _kit.addAfterReceiveMiddleware(middleware);
+  }
+
+  @override
   void declareRequiredOp(String opName) {
     _kit._requiredOps.add(opName);
   }
@@ -234,8 +244,8 @@ class EmKit {
   // 菜单类扩展点（actionListId -> filters）
   final Map<String, List<Function>> _actionFilters = {};
 
-  // 渲染插槽（slotId -> builder）
-  final Map<String, Function> _slots = {};
+  // 渲染插槽（slotId -> 多个 builder 有序叠加，不互相覆盖）
+  final Map<String, List<Function>> _slots = {};
 
   // 收发消息中间件管道
   final List<EmBeforeSendMiddleware> _beforeSendMiddlewares = [];
@@ -244,8 +254,11 @@ class EmKit {
   // 发送中消息等待服务端确认的 Completer（localId -> Completer<Message>）
   final Map<String, Completer<Message>> _pendingSends = {};
 
-  // 已发送的 SDK ChatMessage 缓存（便于 resend / downloadAttachment）
+  // 已发送的 SDK ChatMessage 缓存（便于 resend / downloadAttachment / translate / combine）
   final Map<String, em.ChatMessage> _sdkMessageCache = {};
+
+  // 合并转发消息本地明细缓存（combineMsgId -> List<Message>，用于无 SDK 单测与离线查看回退）
+  final Map<String, List<Message>> _combineMessagesCache = {};
 
   /// 附件上传进度响应式状态（messageId/localId -> 0..100），供图片/视频/文件/语音气泡实时展示发送上传进度
   final ValueNotifier<Map<String, int>> attachmentUploadProgress =
@@ -396,14 +409,17 @@ class EmKit {
     _afterReceiveMiddlewares.clear();
     _pendingSends.clear();
     _sdkMessageCache.clear();
+    _combineMessagesCache.clear();
     attachmentUploadProgress.value = const {};
     attachmentDownloadProgress.value = const {};
     intents.clear();
 
-    // 1. 注册 kit 核心数据层 Op
+    // 1. 注册 kit 核心数据层 Op、默认内置流程与默认意图
     _registerCoreOps();
+    _registerDefaultFlows();
+    _registerDefaultIntents();
 
-    // 2. 安装一期内置插件
+    // 2. 安装默认内置插件（包含一期与二期全部内置插件，均可被宿主插件通过 replaces 替换）
     if (config.enableBuiltinPlugins) {
       for (final plugin in createBuiltinPlugins(this)) {
         _installPlugin(plugin);
@@ -415,11 +431,7 @@ class EmKit {
       _installPlugin(plugin);
     }
 
-    // 4. 注册默认内置流程与意图绑定
-    _registerDefaultFlows();
-    _registerDefaultIntents();
-
-    // 5. setup 结束时校验插件声明的所需 Op 均已注册
+    // 4. setup 结束时校验插件声明的所需 Op 均已注册
     for (final opName in _requiredOps) {
       if (!_ops.containsKey(opName)) {
         throw EmPluginError('setup 校验失败：所需操作 "$opName" 尚未注册');
@@ -456,6 +468,7 @@ class EmKit {
     _afterReceiveMiddlewares.clear();
     _pendingSends.clear();
     _sdkMessageCache.clear();
+    _combineMessagesCache.clear();
     attachmentUploadProgress.value = const {};
     attachmentDownloadProgress.value = const {};
     intents.clear();
@@ -677,23 +690,38 @@ class EmKit {
     return current.where((a) => a.visible).toList();
   }
 
-  /// 注册渲染插槽
+  /// 注册渲染插槽（支持同一插槽注册多个渲染器并按注册顺序叠加，不互相覆盖）
   void registerSlot<T>(String slotId, EmSlotBuilder<T> builder) {
-    _slots[slotId] = builder;
+    _slots.putIfAbsent(slotId, () => []).add(builder);
   }
 
-  /// 渲染指定插槽；若未注册或返回 null，则返回默认组件
+  /// 渲染指定插槽；若同一插槽有多个渲染器返回非空组件，则按顺序纵向叠加；全部返回 null 时使用默认组件
   Widget renderSlot<T>(
     String slotId,
     BuildContext context,
     T model,
     Widget defaultWidget,
   ) {
-    final builder = _slots[slotId];
-    if (builder is EmSlotBuilder<T>) {
-      return builder(context, model, defaultWidget) ?? defaultWidget;
+    final builders = _slots[slotId];
+    if (builders == null || builders.isEmpty) {
+      return defaultWidget;
     }
-    return defaultWidget;
+    final rendered = <Widget>[];
+    for (final builder in builders) {
+      if (builder is EmSlotBuilder<T>) {
+        final w = builder(context, model, defaultWidget);
+        if (w != null) {
+          rendered.add(w);
+        }
+      }
+    }
+    if (rendered.isEmpty) return defaultWidget;
+    if (rendered.length == 1) return rendered.first;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: rendered,
+    );
   }
 
   /// 添加发送前消息中间件
@@ -851,6 +879,68 @@ class EmKit {
         onConversationsUpdate: () {
           _reloadConversationsSilently();
         },
+        // 二期：收到远端消息编辑回调，幂等更新 DataLayer 并派发 message.edited 事件
+        onMessageContentChanged: (sdkMsg, operatorId, operationTime) {
+          _sdkMessageCache[sdkMsg.msgId] = sdkMsg;
+          final body = sdkMsg.body;
+          final newText = body is em.ChatTextMessageBody ? body.content : '';
+          final convId = sdkMsg.conversationId ??
+              (sdkMsg.direction == em.MessageDirection.SEND
+                  ? (sdkMsg.to ?? '')
+                  : (sdkMsg.from ?? ''));
+          dataLayer.markMessageEdited(sdkMsg.msgId, newText, operationTime);
+          events.emit(
+            EventNames.messageEdited,
+            MessageEditedPayload(
+              conversationId: convId,
+              messageId: sdkMsg.msgId,
+              text: newText,
+              editedAt: operationTime,
+            ),
+          );
+          _reloadConversationsSilently();
+        },
+        // 二期：收到消息置顶/取消置顶回调，幂等更新 DataLayer 并派发 message.pinnedChanged 事件
+        onMessagePinChanged: (messageId, conversationId, pinOp, pinInfo) {
+          final pinned = pinOp == em.MessagePinOperation.Pin;
+          if (pinned) {
+            dataLayer.addPinnedMessage(
+              PinnedMessageInfo(
+                messageId: messageId,
+                conversationId: conversationId,
+                operatorId: pinInfo.operatorId,
+                pinnedAt: pinInfo.pinTime,
+              ),
+            );
+          } else {
+            dataLayer.removePinnedMessage(conversationId, messageId);
+          }
+          events.emit(
+            EventNames.messagePinnedChanged,
+            MessagePinnedChangedPayload(
+              conversationId: conversationId,
+              messageId: messageId,
+              pinned: pinned,
+              operatorId: pinInfo.operatorId,
+              timestamp: pinInfo.pinTime,
+            ),
+          );
+        },
+        // 二期：收到消息表情回应变更回调，幂等更新 DataLayer 并派发 message.reactionChanged 事件
+        onMessageReactionDidChange: (reactionEvents) {
+          for (final evt in reactionEvents) {
+            final items = evt.reactions.map(sdkReactionToCatalog).toList();
+            dataLayer.setReactions(evt.messageId, items);
+            events.emit(
+              EventNames.messageReactionChanged,
+              MessageReactionChangedPayload(
+                conversationId: evt.conversationId,
+                messageId: evt.messageId,
+                reactions: items,
+              ),
+            );
+          }
+        },
       ),
     );
 
@@ -966,6 +1056,66 @@ class EmKit {
         },
       ),
     );
+
+    // 6. 二期：群话题（Thread）变更事件
+    client.chatThreadManager.addEventHandler(
+      'emkit_core',
+      em.ChatThreadEventHandler(
+        onChatThreadCreate: (evt) {
+          final t = evt.chatThread;
+          if (t == null) return;
+          final info = sdkThreadToCatalog(t);
+          dataLayer.upsertThread(info);
+          events.emit(
+            EventNames.threadChanged,
+            ThreadChangedPayload(
+              groupId: info.parentId,
+              threadId: info.threadId,
+              eventType: 'created',
+            ),
+          );
+        },
+        onChatThreadUpdate: (evt) {
+          final t = evt.chatThread;
+          if (t == null) return;
+          final info = sdkThreadToCatalog(t);
+          dataLayer.upsertThread(info);
+          events.emit(
+            EventNames.threadChanged,
+            ThreadChangedPayload(
+              groupId: info.parentId,
+              threadId: info.threadId,
+              eventType: 'updated',
+            ),
+          );
+        },
+        onChatThreadDestroy: (evt) {
+          final t = evt.chatThread;
+          if (t == null) return;
+          dataLayer.removeThread(t.threadId);
+          events.emit(
+            EventNames.threadChanged,
+            ThreadChangedPayload(
+              groupId: t.parentId,
+              threadId: t.threadId,
+              eventType: 'destroyed',
+            ),
+          );
+        },
+        onUserKickOutOfChatThread: (evt) {
+          final t = evt.chatThread;
+          if (t == null) return;
+          events.emit(
+            EventNames.threadChanged,
+            ThreadChangedPayload(
+              groupId: t.parentId,
+              threadId: t.threadId,
+              eventType: 'userRemoved',
+            ),
+          );
+        },
+      ),
+    );
   }
 
   void _detachSdkListeners() {
@@ -976,6 +1126,7 @@ class EmKit {
     _client!.chatManager.removeMessageEvent('emkit_core');
     _client!.contactManager.removeEventHandler('emkit_core');
     _client!.groupManager.removeEventHandler('emkit_core');
+    _client!.chatThreadManager.removeEventHandler('emkit_core');
   }
 
   Future<void> _tryRenewToken() async {
@@ -1215,30 +1366,16 @@ class EmKit {
 
       final c = _client;
       if (c == null) {
-        // 无真实 SDK 时（纯单测/Widget 测试）：直接写入内存数据层
-        final sent = Message(
+        // 无真实 SDK 时（纯单测/Widget 测试）：直接写入内存数据层，保留全部二期字段（combine/quote 等）
+        final sent = copyMessageWith(
+          msg,
           messageId: msg.messageId.isEmpty
               ? 'local-${DateTime.now().microsecondsSinceEpoch}'
               : msg.messageId,
-          localId: msg.localId,
-          conversationId: msg.conversationId,
-          conversationType: msg.conversationType,
-          from: msg.from.isEmpty ? (currentUserId ?? 'me') : msg.from,
-          to: msg.to,
-          type: msg.type,
-          text: msg.text,
-          attachment: msg.attachment,
-          location: msg.location,
-          card: msg.card,
           timestamp: msg.timestamp > 0
               ? msg.timestamp
               : DateTime.now().millisecondsSinceEpoch,
-          localTimestamp: msg.localTimestamp > 0
-              ? msg.localTimestamp
-              : DateTime.now().millisecondsSinceEpoch,
           status: MessageStatus.sent,
-          direction: MessageDirection.send,
-          ext: msg.ext,
         );
         dataLayer.upsertMessage(sent, forceActive: true);
         return MessageSendOutput(message: sent);
@@ -1687,6 +1824,588 @@ class EmKit {
         await c.groupManager.changeOwner(input.groupId, input.newOwnerId);
       }
     }, owner: 'core');
+
+    // ==================== 二期核心数据层 Op ====================
+
+    // ---- 消息编辑 ----
+    _registerOpWithOwner(Ops.messageEdit, (MessageEditInput input) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final c = _client;
+      Message? updated;
+      if (c != null) {
+        final modified = await c.chatManager.modifyMessage(
+          messageId: input.messageId,
+          msgBody: em.ChatTextMessageBody(content: input.text),
+        );
+        _sdkMessageCache[modified.msgId] = modified;
+        updated = copyMessageWith(
+          sdkMessageToCatalog(modified),
+          isEdited: true,
+          editedAt: now,
+        );
+      } else {
+        final existing = dataLayer.findMessage(input.messageId);
+        if (existing != null) {
+          updated = copyMessageWith(
+            existing,
+            text: input.text,
+            isEdited: true,
+            editedAt: now,
+          );
+        }
+      }
+      final resultMsg = updated ??
+          Message(
+            messageId: input.messageId,
+            localId: input.messageId,
+            conversationId: dataLayer.activeConversationId ?? '',
+            conversationType:
+                dataLayer.activeConversationType ?? ConversationType.single,
+            from: currentUserId ?? '',
+            to: dataLayer.activeConversationId ?? '',
+            type: MessageType.text,
+            text: input.text,
+            isEdited: true,
+            editedAt: now,
+            timestamp: now,
+            localTimestamp: now,
+            status: MessageStatus.sent,
+            direction: MessageDirection.send,
+            ext: const {},
+          );
+      dataLayer.upsertMessage(resultMsg);
+      events.emit(
+        EventNames.messageEdited,
+        MessageEditedPayload(
+          conversationId: resultMsg.conversationId,
+          messageId: resultMsg.messageId,
+          text: input.text,
+          editedAt: now,
+        ),
+      );
+      unawaited(_reloadConversationsSilently());
+      return MessageEditOutput(message: resultMsg);
+    }, owner: 'core');
+
+    // ---- 消息置顶 / 取消置顶 / 拉取置顶列表 ----
+    _registerOpWithOwner(Ops.messagePin, (MessagePinInput input) async {
+      final c = _client;
+      if (c != null) {
+        await c.chatManager.pinMessage(messageId: input.messageId);
+      }
+      final msg = dataLayer.findMessage(input.messageId);
+      final convId = msg?.conversationId ?? dataLayer.activeConversationId ?? '';
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final info = PinnedMessageInfo(
+        messageId: input.messageId,
+        conversationId: convId,
+        operatorId: currentUserId ?? '',
+        pinnedAt: now,
+      );
+      dataLayer.addPinnedMessage(info);
+      events.emit(
+        EventNames.messagePinnedChanged,
+        MessagePinnedChangedPayload(
+          conversationId: convId,
+          messageId: input.messageId,
+          pinned: true,
+          operatorId: info.operatorId,
+          timestamp: now,
+        ),
+      );
+      return MessagePinOutput(info: info);
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.messageUnpin, (MessageUnpinInput input) async {
+      final c = _client;
+      if (c != null) {
+        await c.chatManager.unpinMessage(messageId: input.messageId);
+      }
+      final msg = dataLayer.findMessage(input.messageId);
+      final convId = msg?.conversationId ?? dataLayer.activeConversationId ?? '';
+      final now = DateTime.now().millisecondsSinceEpoch;
+      dataLayer.removePinnedMessage(convId, input.messageId);
+      events.emit(
+        EventNames.messagePinnedChanged,
+        MessagePinnedChangedPayload(
+          conversationId: convId,
+          messageId: input.messageId,
+          pinned: false,
+          operatorId: currentUserId ?? '',
+          timestamp: now,
+        ),
+      );
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.messageLoadPinned,
+        (MessageLoadPinnedInput input) async {
+      final c = _client;
+      if (c == null) {
+        return MessageLoadPinnedOutput(
+          items: dataLayer.getPinnedMessages(input.conversationId),
+        );
+      }
+      final sdkMsgs = await c.chatManager.fetchPinnedMessages(
+        conversationId: input.conversationId,
+      );
+      final infos = <PinnedMessageInfo>[];
+      for (final sdkMsg in sdkMsgs) {
+        _sdkMessageCache[sdkMsg.msgId] = sdkMsg;
+        final mapped = sdkMessageToCatalog(sdkMsg);
+        // 同步缓存到消息窗口（若属于当前会话）
+        dataLayer.upsertMessage(mapped);
+        em.MessagePinInfo? pinInfo;
+        try {
+          pinInfo = await sdkMsg.pinInfo();
+        } catch (_) {}
+        infos.add(
+          PinnedMessageInfo(
+            messageId: sdkMsg.msgId,
+            conversationId: input.conversationId,
+            operatorId: pinInfo?.operatorId ?? '',
+            pinnedAt: pinInfo?.pinTime ?? mapped.timestamp,
+          ),
+        );
+      }
+      dataLayer.setPinnedMessages(input.conversationId, infos);
+      return MessageLoadPinnedOutput(items: infos);
+    }, owner: 'core');
+
+    // ---- 逐条转发 / 合并转发 / 下载合并消息详情 ----
+    _registerOpWithOwner(Ops.messageForward, (MessageForwardInput input) async {
+      final forwarded = <Message>[];
+      int seq = 0;
+      for (final target in input.targets) {
+        for (final msgId in input.messageIds) {
+          final src = dataLayer.findMessage(msgId);
+          if (src == null) continue;
+          final now = DateTime.now().millisecondsSinceEpoch + (++seq);
+          final localId = 'local-fwd-$now';
+          final cloned = Message(
+            messageId: localId,
+            localId: localId,
+            conversationId: target.conversationId,
+            conversationType: target.type,
+            from: currentUserId ?? '',
+            to: target.conversationId,
+            type: src.type,
+            text: src.text,
+            attachment: src.attachment,
+            location: src.location,
+            card: src.card,
+            combine: src.combine,
+            timestamp: now,
+            localTimestamp: now,
+            status: MessageStatus.sending,
+            direction: MessageDirection.send,
+            ext: const {},
+          );
+          final out = await run(Ops.messageSend, MessageSendInput(message: cloned));
+          forwarded.add(out.message);
+        }
+      }
+      return MessageForwardOutput(messages: forwarded);
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.messageForwardCombine,
+        (MessageForwardCombineInput input) async {
+      final sourceMsgs = input.messageIds
+          .map(dataLayer.findMessage)
+          .whereType<Message>()
+          .toList();
+      final sentList = <Message>[];
+      int seq = 0;
+      for (final target in input.targets) {
+        final now = DateTime.now().millisecondsSinceEpoch + (++seq);
+        final localId = 'local-combine-$now';
+        final combineBody = CombineBody(
+          title: input.title,
+          summary: input.summary,
+          compatibleText: input.compatibleText ?? '当前版本不支持查看合并转发消息',
+        );
+        final msg = Message(
+          messageId: localId,
+          localId: localId,
+          conversationId: target.conversationId,
+          conversationType: target.type,
+          from: currentUserId ?? '',
+          to: target.conversationId,
+          type: MessageType.combine,
+          combine: combineBody,
+          timestamp: now,
+          localTimestamp: now,
+          status: MessageStatus.sending,
+          direction: MessageDirection.send,
+          // 在 ext 中携带源消息 ID 列表，供 _buildSdkMessage 构造 SDK Combine 消息使用
+          ext: <String, String>{
+            'em_combine_msg_ids': input.messageIds.join(','),
+          },
+        );
+        final out = await run(Ops.messageSend, MessageSendInput(message: msg));
+        // 缓存源消息明细，便于无 SDK 环境与离线查看
+        _combineMessagesCache[out.message.messageId] = sourceMsgs;
+        _combineMessagesCache[localId] = sourceMsgs;
+        sentList.add(out.message);
+      }
+      return MessageForwardCombineOutput(messages: sentList);
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.messageDownloadCombine,
+        (MessageDownloadCombineInput input) async {
+      final c = _client;
+      if (c != null) {
+        em.ChatMessage? sdkMsg = _sdkMessageCache[input.messageId];
+        sdkMsg ??= await c.chatManager.loadMessage(input.messageId);
+        if (sdkMsg != null) {
+          final detailList = await c.chatManager.fetchCombineMessageDetail(
+            message: sdkMsg,
+          );
+          final mapped = detailList.map(sdkMessageToCatalog).toList();
+          _combineMessagesCache[input.messageId] = mapped;
+          return MessageDownloadCombineOutput(messages: mapped);
+        }
+      }
+      return MessageDownloadCombineOutput(
+        messages: _combineMessagesCache[input.messageId] ?? const [],
+      );
+    }, owner: 'core');
+
+    // ---- 消息举报（im_flutter_sdk 5.1.0 暂未提供 reportMessage，支持宿主 override 接管） ----
+    _registerOpWithOwner(Ops.messageReport, (MessageReportInput input) async {
+      // 预留标准 Op 契约：宿主可通过 override 对接业务服务端或未来 SDK 接口
+      emitFeedback('info', '举报已提交，感谢反馈');
+    }, owner: 'core');
+
+    // ---- 消息表情回应（Reaction） ----
+    _registerOpWithOwner(Ops.messageReactionAdd,
+        (MessageReactionAddInput input) async {
+      final c = _client;
+      if (c != null) {
+        await c.chatManager.addReaction(
+          messageId: input.messageId,
+          reaction: input.reaction,
+        );
+      }
+      final selfId = currentUserId ?? 'self';
+      final current = List<ReactionItem>.from(
+        dataLayer.getReactions(input.messageId),
+      );
+      final idx = current.indexWhere((r) => r.reaction == input.reaction);
+      if (idx >= 0) {
+        final old = current[idx];
+        if (!old.isAddedBySelf) {
+          final users = List<String>.from(old.userList);
+          if (!users.contains(selfId)) users.add(selfId);
+          current[idx] = ReactionItem(
+            reaction: old.reaction,
+            count: old.count + 1,
+            isAddedBySelf: true,
+            userList: List<String>.unmodifiable(users),
+          );
+        }
+      } else {
+        current.add(
+          ReactionItem(
+            reaction: input.reaction,
+            count: 1,
+            isAddedBySelf: true,
+            userList: <String>[selfId],
+          ),
+        );
+      }
+      dataLayer.setReactions(input.messageId, current);
+      final msg = dataLayer.findMessage(input.messageId);
+      events.emit(
+        EventNames.messageReactionChanged,
+        MessageReactionChangedPayload(
+          conversationId:
+              msg?.conversationId ?? dataLayer.activeConversationId ?? '',
+          messageId: input.messageId,
+          reactions: current,
+        ),
+      );
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.messageReactionRemove,
+        (MessageReactionRemoveInput input) async {
+      final c = _client;
+      if (c != null) {
+        await c.chatManager.removeReaction(
+          messageId: input.messageId,
+          reaction: input.reaction,
+        );
+      }
+      final selfId = currentUserId ?? 'self';
+      final current = List<ReactionItem>.from(
+        dataLayer.getReactions(input.messageId),
+      );
+      final idx = current.indexWhere((r) => r.reaction == input.reaction);
+      if (idx >= 0) {
+        final old = current[idx];
+        if (old.isAddedBySelf) {
+          final users = List<String>.from(old.userList)..remove(selfId);
+          final nextCount = (old.count - 1).clamp(0, 1 << 30);
+          if (nextCount == 0) {
+            current.removeAt(idx);
+          } else {
+            current[idx] = ReactionItem(
+              reaction: old.reaction,
+              count: nextCount,
+              isAddedBySelf: false,
+              userList: List<String>.unmodifiable(users),
+            );
+          }
+        }
+      }
+      dataLayer.setReactions(input.messageId, current);
+      final msg = dataLayer.findMessage(input.messageId);
+      events.emit(
+        EventNames.messageReactionChanged,
+        MessageReactionChangedPayload(
+          conversationId:
+              msg?.conversationId ?? dataLayer.activeConversationId ?? '',
+          messageId: input.messageId,
+          reactions: current,
+        ),
+      );
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.messageReactionList,
+        (MessageReactionListInput input) async {
+      final c = _client;
+      if (c == null) {
+        final all = <ReactionItem>[];
+        for (final id in input.messageIds) {
+          all.addAll(dataLayer.getReactions(id));
+        }
+        return MessageReactionListOutput(items: all);
+      }
+      final map = await c.chatManager.fetchReactionList(
+        messageIds: input.messageIds,
+        chatType: catalogConvTypeToChatType(input.type),
+        groupId: input.groupId,
+      );
+      final all = <ReactionItem>[];
+      for (final entry in map.entries) {
+        final items = entry.value.map(sdkReactionToCatalog).toList();
+        dataLayer.setReactions(entry.key, items);
+        all.addAll(items);
+      }
+      return MessageReactionListOutput(items: all);
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.messageReactionDetail,
+        (MessageReactionDetailInput input) async {
+      final c = _client;
+      if (c == null) {
+        final match = dataLayer
+            .getReactions(input.messageId)
+            .where((r) => r.reaction == input.reaction);
+        final users = match.isNotEmpty ? match.first.userList : const <String>[];
+        return MessageReactionDetailOutput(userIds: users);
+      }
+      final res = await c.chatManager.fetchReactionDetail(
+        messageId: input.messageId,
+        reaction: input.reaction,
+        cursor: input.cursor,
+        pageSize: input.limit,
+      );
+      final userIds = <String>[];
+      for (final item in res.data) {
+        userIds.addAll(item.userList);
+      }
+      return MessageReactionDetailOutput(
+        userIds: userIds,
+        nextCursor: res.cursor,
+      );
+    }, owner: 'core');
+
+    // ---- 消息翻译 ----
+    _registerOpWithOwner(Ops.messageTranslate,
+        (MessageTranslateInput input) async {
+      final c = _client;
+      final lang = input.targetLanguages.isNotEmpty
+          ? input.targetLanguages.first
+          : 'zh-Hans';
+      if (c == null) {
+        throw StateError('翻译服务未接入或尚未初始化环信 SDK');
+      }
+      em.ChatMessage? sdkMsg = _sdkMessageCache[input.messageId];
+      sdkMsg ??= await c.chatManager.loadMessage(input.messageId);
+      if (sdkMsg == null) {
+        throw StateError('未找到待翻译的消息：${input.messageId}');
+      }
+      final translatedMsg = await c.chatManager.translateMessage(
+        msg: sdkMsg,
+        languages: input.targetLanguages.isNotEmpty
+            ? input.targetLanguages
+            : <String>[lang],
+      );
+      _sdkMessageCache[translatedMsg.msgId] = translatedMsg;
+      final body = translatedMsg.body;
+      String translatedText = '';
+      if (body is em.ChatTextMessageBody &&
+          body.translations != null &&
+          body.translations!.isNotEmpty) {
+        translatedText =
+            body.translations![lang] ?? body.translations!.values.first;
+      }
+      if (translatedText.isEmpty) {
+        throw StateError('翻译服务未返回译文，请确认环信控制台已开通消息翻译服务');
+      }
+      final result = TranslationResult(
+        messageId: input.messageId,
+        languageCode: lang,
+        translatedText: translatedText,
+      );
+      dataLayer.setTranslation(result);
+      return MessageTranslateOutput(result: result);
+    }, owner: 'core');
+
+    // ---- 群话题（Thread） ----
+    _registerOpWithOwner(Ops.threadCreate, (ThreadCreateInput input) async {
+      final c = _client;
+      final ChatThreadInfo info;
+      if (c != null) {
+        final created = await c.chatThreadManager.createChatThread(
+          name: input.name,
+          messageId: input.messageId,
+          parentId: input.groupId,
+        );
+        info = sdkThreadToCatalog(created);
+      } else {
+        final now = DateTime.now().millisecondsSinceEpoch;
+        info = ChatThreadInfo(
+          threadId: 'thread-$now',
+          threadName: input.name,
+          parentId: input.groupId,
+          messageId: input.messageId,
+          ownerId: currentUserId ?? '',
+          messageCount: 0,
+          memberCount: 1,
+          createdAt: now,
+        );
+      }
+      dataLayer.upsertThread(info);
+      events.emit(
+        EventNames.threadChanged,
+        ThreadChangedPayload(
+          groupId: info.parentId,
+          threadId: info.threadId,
+          eventType: 'created',
+        ),
+      );
+      return ThreadCreateOutput(thread: info);
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.threadLoadList, (ThreadLoadListInput input) async {
+      final c = _client;
+      if (c == null) {
+        return ThreadLoadListOutput(
+          items: dataLayer.getThreadsForGroup(input.groupId),
+        );
+      }
+      final res = await c.chatThreadManager.fetchChatThreadsWithParentId(
+        parentId: input.groupId,
+        cursor: input.cursor,
+        limit: input.limit,
+      );
+      final items = res.data.map(sdkThreadToCatalog).toList();
+      dataLayer.upsertThreads(items);
+      return ThreadLoadListOutput(items: items, nextCursor: res.cursor);
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.threadFetchDetail,
+        (ThreadFetchDetailInput input) async {
+      final c = _client;
+      if (c != null) {
+        final t = await c.chatThreadManager.fetchChatThread(
+          chatThreadId: input.threadId,
+        );
+        if (t != null) {
+          final info = sdkThreadToCatalog(t);
+          dataLayer.upsertThread(info);
+          return ThreadFetchDetailOutput(thread: info);
+        }
+      }
+      final cached = dataLayer.getThread(input.threadId);
+      if (cached == null) {
+        throw StateError('未找到话题：${input.threadId}');
+      }
+      return ThreadFetchDetailOutput(thread: cached);
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.threadUpdateName,
+        (ThreadUpdateNameInput input) async {
+      final c = _client;
+      if (c != null) {
+        await c.chatThreadManager.updateChatThreadName(
+          chatThreadId: input.threadId,
+          newName: input.name,
+        );
+      }
+      final old = dataLayer.getThread(input.threadId);
+      if (old != null) {
+        dataLayer.upsertThread(
+          ChatThreadInfo(
+            threadId: old.threadId,
+            threadName: input.name,
+            parentId: old.parentId,
+            messageId: old.messageId,
+            ownerId: old.ownerId,
+            messageCount: old.messageCount,
+            memberCount: old.memberCount,
+            createdAt: old.createdAt,
+            lastMessagePreview: old.lastMessagePreview,
+            lastMessageFrom: old.lastMessageFrom,
+            lastMessageAt: old.lastMessageAt,
+          ),
+        );
+        events.emit(
+          EventNames.threadChanged,
+          ThreadChangedPayload(
+            groupId: old.parentId,
+            threadId: old.threadId,
+            eventType: 'updated',
+          ),
+        );
+      }
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.threadLeave, (ThreadLeaveInput input) async {
+      final c = _client;
+      if (c != null) {
+        await c.chatThreadManager.leaveChatThread(chatThreadId: input.threadId);
+      }
+      final old = dataLayer.getThread(input.threadId);
+      events.emit(
+        EventNames.threadChanged,
+        ThreadChangedPayload(
+          groupId: old?.parentId ?? '',
+          threadId: input.threadId,
+          eventType: 'left',
+        ),
+      );
+    }, owner: 'core');
+
+    _registerOpWithOwner(Ops.threadDestroy, (ThreadDestroyInput input) async {
+      final c = _client;
+      if (c != null) {
+        await c.chatThreadManager.destroyChatThread(
+          chatThreadId: input.threadId,
+        );
+      }
+      final old = dataLayer.getThread(input.threadId);
+      dataLayer.removeThread(input.threadId);
+      events.emit(
+        EventNames.threadChanged,
+        ThreadChangedPayload(
+          groupId: old?.parentId ?? '',
+          threadId: input.threadId,
+          eventType: 'destroyed',
+        ),
+      );
+    }, owner: 'core');
   }
 
   /// 将 catalog Message 转换为环信 SDK 的 ChatMessage（覆盖全部 7 种一期消息类型）。
@@ -1767,10 +2486,33 @@ class EmKit {
           params: params,
           chatType: chatType,
         );
+      case MessageType.combine:
+        final combine = msg.combine;
+        final rawIds = msg.ext['em_combine_msg_ids'] ?? '';
+        final msgIds = rawIds
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        sdkMsg = em.ChatMessage.createCombineSendMessage(
+          targetId: targetId,
+          title: combine?.title ?? '聊天记录',
+          summary: combine?.summary ?? '',
+          compatibleText: combine?.compatibleText ?? '当前版本不支持查看合并转发消息',
+          msgIds: msgIds,
+          chatType: chatType,
+        );
     }
 
-    // 合并 ext 到 SDK attributes（位置消息按约定写入 coordType=gcj02）
-    final attrs = <String, dynamic>{...msg.ext};
+    // 若消息标记为群话题消息，透传给 SDK isChatThreadMessage 字段
+    if (msg.ext['em_is_thread'] == 'true') {
+      sdkMsg.isChatThreadMessage = true;
+    }
+
+    // 合并 ext 到 SDK attributes（过滤内部透传键，位置消息按约定写入 coordType=gcj02）
+    final attrs = <String, dynamic>{...msg.ext}
+      ..remove('em_combine_msg_ids')
+      ..remove('em_is_thread');
     if (msg.type == MessageType.location) {
       attrs.putIfAbsent('coordType', () => 'gcj02');
     }

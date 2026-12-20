@@ -1,5 +1,5 @@
 // 由 tools/catalog/gen.mjs 根据 spec/catalog.json 生成，请勿手工修改。
-// catalog version 0.1.0
+// catalog version 0.2.0
 
 import 'op.dart';
 import 'models.dart';
@@ -60,7 +60,8 @@ enum MessageType {
   video('video'),
   file('file'),
   location('location'),
-  userCard('userCard');
+  userCard('userCard'),
+  combine('combine');
 
   const MessageType(this.value);
   final String value;
@@ -122,7 +123,7 @@ class Conversation {
 
 /// 消息（主键 messageId；发送中为本地 id，确认后换成服务端 id，localId 保留为别名）
 class Message {
-  const Message({required this.messageId, required this.localId, required this.conversationId, required this.conversationType, required this.from, required this.to, required this.type, this.text, this.attachment, this.location, this.card, required this.timestamp, required this.localTimestamp, required this.status, required this.direction, required this.ext});
+  const Message({required this.messageId, required this.localId, required this.conversationId, required this.conversationType, required this.from, required this.to, required this.type, this.text, this.attachment, this.location, this.card, this.combine, this.quote, this.isEdited, this.editedAt, this.isPinned, this.reactions, this.threadInfo, this.translation, required this.timestamp, required this.localTimestamp, required this.status, required this.direction, required this.ext});
   final String messageId;
   final String localId;
   final String conversationId;
@@ -134,6 +135,14 @@ class Message {
   final Attachment? attachment;
   final Location? location;
   final UserCard? card;
+  final CombineBody? combine;
+  final QuoteRef? quote;
+  final bool? isEdited;
+  final int? editedAt;
+  final bool? isPinned;
+  final List<ReactionItem>? reactions;
+  final ChatThreadInfo? threadInfo;
+  final TranslationResult? translation;
   final int timestamp;
   final int localTimestamp;
   final MessageStatus status;
@@ -220,6 +229,75 @@ class UserCard {
   final String userId;
   final String? nickname;
   final String? avatarUrl;
+}
+
+/// 合并转发消息体（COMBINE）
+class CombineBody {
+  const CombineBody({required this.title, required this.summary, this.compatibleText, this.remoteUrl, this.secret, this.localPath});
+  final String title;
+  final String summary;
+  final String? compatibleText;
+  final String? remoteUrl;
+  final String? secret;
+  final String? localPath;
+}
+
+/// 引用回复元数据（存入消息扩展字段 msgQuote）
+class QuoteRef {
+  const QuoteRef({required this.msgId, required this.msgSender, required this.msgType, required this.msgPreview});
+  final String msgId;
+  final String msgSender;
+  final MessageType msgType;
+  final String msgPreview;
+}
+
+/// 单条消息的表情回应汇总
+class ReactionItem {
+  const ReactionItem({required this.reaction, required this.count, required this.isAddedBySelf, required this.userList});
+  final String reaction;
+  final int count;
+  final bool isAddedBySelf;
+  final List<String> userList;
+}
+
+/// 会话置顶消息信息
+class PinnedMessageInfo {
+  const PinnedMessageInfo({required this.messageId, required this.conversationId, required this.operatorId, required this.pinnedAt});
+  final String messageId;
+  final String conversationId;
+  final String operatorId;
+  final int pinnedAt;
+}
+
+/// 群话题信息
+class ChatThreadInfo {
+  const ChatThreadInfo({required this.threadId, required this.threadName, required this.parentId, required this.messageId, this.ownerId, required this.messageCount, required this.memberCount, required this.createdAt, this.lastMessagePreview, this.lastMessageFrom, this.lastMessageAt});
+  final String threadId;
+  final String threadName;
+  final String parentId;
+  final String messageId;
+  final String? ownerId;
+  final int messageCount;
+  final int memberCount;
+  final int createdAt;
+  final String? lastMessagePreview;
+  final String? lastMessageFrom;
+  final int? lastMessageAt;
+}
+
+/// 消息翻译结果
+class TranslationResult {
+  const TranslationResult({required this.messageId, required this.languageCode, required this.translatedText});
+  final String messageId;
+  final String languageCode;
+  final String translatedText;
+}
+
+/// 消息转发目标会话
+class ForwardTarget {
+  const ForwardTarget({required this.conversationId, required this.type});
+  final String conversationId;
+  final ConversationType type;
 }
 
 /// auth.login 的输入
@@ -347,6 +425,156 @@ class MessageDownloadAttachmentInput {
 class MessageDownloadAttachmentOutput {
   const MessageDownloadAttachmentOutput({required this.localPath});
   final String localPath;
+}
+
+/// message.edit 的输入
+class MessageEditInput {
+  const MessageEditInput({required this.messageId, required this.text});
+  final String messageId;
+  final String text;
+}
+
+/// message.edit 的输出
+class MessageEditOutput {
+  const MessageEditOutput({required this.message});
+  final Message message;
+}
+
+/// message.pin 的输入
+class MessagePinInput {
+  const MessagePinInput({required this.messageId});
+  final String messageId;
+}
+
+/// message.pin 的输出
+class MessagePinOutput {
+  const MessagePinOutput({required this.info});
+  final PinnedMessageInfo info;
+}
+
+/// message.unpin 的输入
+class MessageUnpinInput {
+  const MessageUnpinInput({required this.messageId});
+  final String messageId;
+}
+
+/// message.loadPinned 的输入
+class MessageLoadPinnedInput {
+  const MessageLoadPinnedInput({required this.conversationId, required this.type});
+  final String conversationId;
+  final ConversationType type;
+}
+
+/// message.loadPinned 的输出
+class MessageLoadPinnedOutput {
+  const MessageLoadPinnedOutput({required this.items});
+  final List<PinnedMessageInfo> items;
+}
+
+/// message.forward 的输入
+class MessageForwardInput {
+  const MessageForwardInput({required this.messageIds, required this.targets});
+  final List<String> messageIds;
+  final List<ForwardTarget> targets;
+}
+
+/// message.forward 的输出
+class MessageForwardOutput {
+  const MessageForwardOutput({required this.messages});
+  final List<Message> messages;
+}
+
+/// message.forwardCombine 的输入
+class MessageForwardCombineInput {
+  const MessageForwardCombineInput({required this.messageIds, required this.targets, required this.title, required this.summary, this.compatibleText});
+  final List<String> messageIds;
+  final List<ForwardTarget> targets;
+  final String title;
+  final String summary;
+  final String? compatibleText;
+}
+
+/// message.forwardCombine 的输出
+class MessageForwardCombineOutput {
+  const MessageForwardCombineOutput({required this.messages});
+  final List<Message> messages;
+}
+
+/// message.downloadCombine 的输入
+class MessageDownloadCombineInput {
+  const MessageDownloadCombineInput({required this.messageId});
+  final String messageId;
+}
+
+/// message.downloadCombine 的输出
+class MessageDownloadCombineOutput {
+  const MessageDownloadCombineOutput({required this.messages});
+  final List<Message> messages;
+}
+
+/// message.report 的输入
+class MessageReportInput {
+  const MessageReportInput({required this.messageId, required this.tag, this.reason});
+  final String messageId;
+  final String tag;
+  final String? reason;
+}
+
+/// message.reactionAdd 的输入
+class MessageReactionAddInput {
+  const MessageReactionAddInput({required this.messageId, required this.reaction});
+  final String messageId;
+  final String reaction;
+}
+
+/// message.reactionRemove 的输入
+class MessageReactionRemoveInput {
+  const MessageReactionRemoveInput({required this.messageId, required this.reaction});
+  final String messageId;
+  final String reaction;
+}
+
+/// message.reactionList 的输入
+class MessageReactionListInput {
+  const MessageReactionListInput({required this.messageIds, required this.type, this.groupId});
+  final List<String> messageIds;
+  final ConversationType type;
+  final String? groupId;
+}
+
+/// message.reactionList 的输出
+class MessageReactionListOutput {
+  const MessageReactionListOutput({required this.items});
+  final List<ReactionItem> items;
+}
+
+/// message.reactionDetail 的输入
+class MessageReactionDetailInput {
+  const MessageReactionDetailInput({required this.messageId, required this.reaction, this.cursor, required this.limit});
+  final String messageId;
+  final String reaction;
+  final String? cursor;
+  final int limit;
+}
+
+/// message.reactionDetail 的输出
+class MessageReactionDetailOutput {
+  const MessageReactionDetailOutput({required this.userIds, this.nextCursor});
+  final List<String> userIds;
+  final String? nextCursor;
+}
+
+/// message.translate 的输入
+class MessageTranslateInput {
+  const MessageTranslateInput({required this.messageId, required this.targetLanguages});
+  final String messageId;
+  final List<String> targetLanguages;
+}
+
+/// message.translate 的输出
+class MessageTranslateOutput {
+  const MessageTranslateOutput({required this.result});
+  final TranslationResult result;
 }
 
 /// contact.loadList 的输出
@@ -500,6 +728,66 @@ class GroupTransferOwnerInput {
   const GroupTransferOwnerInput({required this.groupId, required this.newOwnerId});
   final String groupId;
   final String newOwnerId;
+}
+
+/// thread.create 的输入
+class ThreadCreateInput {
+  const ThreadCreateInput({required this.groupId, required this.messageId, required this.name});
+  final String groupId;
+  final String messageId;
+  final String name;
+}
+
+/// thread.create 的输出
+class ThreadCreateOutput {
+  const ThreadCreateOutput({required this.thread});
+  final ChatThreadInfo thread;
+}
+
+/// thread.loadList 的输入
+class ThreadLoadListInput {
+  const ThreadLoadListInput({required this.groupId, this.cursor, required this.limit});
+  final String groupId;
+  final String? cursor;
+  final int limit;
+}
+
+/// thread.loadList 的输出
+class ThreadLoadListOutput {
+  const ThreadLoadListOutput({required this.items, this.nextCursor});
+  final List<ChatThreadInfo> items;
+  final String? nextCursor;
+}
+
+/// thread.fetchDetail 的输入
+class ThreadFetchDetailInput {
+  const ThreadFetchDetailInput({required this.threadId});
+  final String threadId;
+}
+
+/// thread.fetchDetail 的输出
+class ThreadFetchDetailOutput {
+  const ThreadFetchDetailOutput({required this.thread});
+  final ChatThreadInfo thread;
+}
+
+/// thread.updateName 的输入
+class ThreadUpdateNameInput {
+  const ThreadUpdateNameInput({required this.threadId, required this.name});
+  final String threadId;
+  final String name;
+}
+
+/// thread.leave 的输入
+class ThreadLeaveInput {
+  const ThreadLeaveInput({required this.threadId});
+  final String threadId;
+}
+
+/// thread.destroy 的输入
+class ThreadDestroyInput {
+  const ThreadDestroyInput({required this.threadId});
+  final String threadId;
 }
 
 /// members.select 的输入
@@ -860,6 +1148,76 @@ class MessageRecallFlowData {
   final Map<String, String>? extra;
 }
 
+/// message.forwardFlow 的输入
+class MessageForwardFlowInput {
+  const MessageForwardFlowInput({required this.messageIds});
+  final List<String> messageIds;
+}
+
+/// message.forwardFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+class MessageForwardFlowData {
+  const MessageForwardFlowData({required this.messageIds, required this.targets, this.extra});
+  final List<String> messageIds;
+  final List<ForwardTarget> targets;
+  final Map<String, String>? extra;
+}
+
+/// message.forwardCombineFlow 的输入
+class MessageForwardCombineFlowInput {
+  const MessageForwardCombineFlowInput({required this.messageIds, required this.title, required this.summary});
+  final List<String> messageIds;
+  final String title;
+  final String summary;
+}
+
+/// message.forwardCombineFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+class MessageForwardCombineFlowData {
+  const MessageForwardCombineFlowData({required this.messageIds, required this.title, required this.summary, required this.targets, this.extra});
+  final List<String> messageIds;
+  final String title;
+  final String summary;
+  final List<ForwardTarget> targets;
+  final Map<String, String>? extra;
+}
+
+/// message.reportFlow 的输入
+class MessageReportFlowInput {
+  const MessageReportFlowInput({required this.messageId});
+  final String messageId;
+}
+
+/// message.reportFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+class MessageReportFlowData {
+  const MessageReportFlowData({required this.messageId, this.tag, this.reason, this.extra});
+  final String messageId;
+  final String? tag;
+  final String? reason;
+  final Map<String, String>? extra;
+}
+
+/// thread.createFlow 的输入
+class ThreadCreateFlowInput {
+  const ThreadCreateFlowInput({required this.groupId, required this.messageId});
+  final String groupId;
+  final String messageId;
+}
+
+/// thread.createFlow 的会话数据（ctx.data）；extra 是宿主自定义数据
+class ThreadCreateFlowData {
+  const ThreadCreateFlowData({required this.groupId, required this.messageId, this.name, this.threadId, this.extra});
+  final String groupId;
+  final String messageId;
+  final String? name;
+  final String? threadId;
+  final Map<String, String>? extra;
+}
+
+/// thread.createFlow 的输出
+class ThreadCreateFlowOutput {
+  const ThreadCreateFlowOutput({required this.threadId});
+  final String threadId;
+}
+
 /// conversation.tap 的载荷
 class ConversationTapPayload {
   const ConversationTapPayload({required this.conversationId, required this.type});
@@ -965,6 +1323,41 @@ class NewChatContactTapPayload {
   final String userId;
 }
 
+/// message.quoteTap 的载荷
+class MessageQuoteTapPayload {
+  const MessageQuoteTapPayload({required this.conversationId, required this.messageId, required this.quotedMessageId});
+  final String conversationId;
+  final String messageId;
+  final String quotedMessageId;
+}
+
+/// message.combineTap 的载荷
+class MessageCombineTapPayload {
+  const MessageCombineTapPayload({required this.messageId});
+  final String messageId;
+}
+
+/// message.threadTap 的载荷
+class MessageThreadTapPayload {
+  const MessageThreadTapPayload({required this.groupId, required this.threadId, required this.messageId});
+  final String groupId;
+  final String threadId;
+  final String messageId;
+}
+
+/// chat.pinnedBannerTap 的载荷
+class ChatPinnedBannerTapPayload {
+  const ChatPinnedBannerTapPayload({required this.conversationId, required this.type});
+  final String conversationId;
+  final ConversationType type;
+}
+
+/// groupDetail.threadsTap 的载荷
+class GroupDetailThreadsTapPayload {
+  const GroupDetailThreadsTapPayload({required this.groupId});
+  final String groupId;
+}
+
 /// flow.completed 的载荷
 class FlowCompletedPayload {
   const FlowCompletedPayload({required this.flow, required this.sessionId});
@@ -1032,6 +1425,41 @@ class ConnectionChangedPayload {
   final ConnectionState state;
 }
 
+/// message.edited 的载荷
+class MessageEditedPayload {
+  const MessageEditedPayload({required this.conversationId, required this.messageId, required this.text, required this.editedAt});
+  final String conversationId;
+  final String messageId;
+  final String text;
+  final int editedAt;
+}
+
+/// message.pinnedChanged 的载荷
+class MessagePinnedChangedPayload {
+  const MessagePinnedChangedPayload({required this.conversationId, required this.messageId, required this.pinned, required this.operatorId, required this.timestamp});
+  final String conversationId;
+  final String messageId;
+  final bool pinned;
+  final String operatorId;
+  final int timestamp;
+}
+
+/// message.reactionChanged 的载荷
+class MessageReactionChangedPayload {
+  const MessageReactionChangedPayload({required this.conversationId, required this.messageId, required this.reactions});
+  final String conversationId;
+  final String messageId;
+  final List<ReactionItem> reactions;
+}
+
+/// thread.changed 的载荷
+class ThreadChangedPayload {
+  const ThreadChangedPayload({required this.groupId, required this.threadId, required this.eventType});
+  final String groupId;
+  final String threadId;
+  final String eventType;
+}
+
 abstract final class Ops {
   static const authLogin = Op<AuthLoginInput, void>('auth.login');
   static const authLogout = Op<void, void>('auth.logout');
@@ -1048,6 +1476,19 @@ abstract final class Ops {
   static const messageDelete = Op<MessageDeleteInput, void>('message.delete');
   static const messageSendReadAck = Op<MessageSendReadAckInput, void>('message.sendReadAck');
   static const messageDownloadAttachment = Op<MessageDownloadAttachmentInput, MessageDownloadAttachmentOutput>('message.downloadAttachment');
+  static const messageEdit = Op<MessageEditInput, MessageEditOutput>('message.edit');
+  static const messagePin = Op<MessagePinInput, MessagePinOutput>('message.pin');
+  static const messageUnpin = Op<MessageUnpinInput, void>('message.unpin');
+  static const messageLoadPinned = Op<MessageLoadPinnedInput, MessageLoadPinnedOutput>('message.loadPinned');
+  static const messageForward = Op<MessageForwardInput, MessageForwardOutput>('message.forward');
+  static const messageForwardCombine = Op<MessageForwardCombineInput, MessageForwardCombineOutput>('message.forwardCombine');
+  static const messageDownloadCombine = Op<MessageDownloadCombineInput, MessageDownloadCombineOutput>('message.downloadCombine');
+  static const messageReport = Op<MessageReportInput, void>('message.report');
+  static const messageReactionAdd = Op<MessageReactionAddInput, void>('message.reactionAdd');
+  static const messageReactionRemove = Op<MessageReactionRemoveInput, void>('message.reactionRemove');
+  static const messageReactionList = Op<MessageReactionListInput, MessageReactionListOutput>('message.reactionList');
+  static const messageReactionDetail = Op<MessageReactionDetailInput, MessageReactionDetailOutput>('message.reactionDetail');
+  static const messageTranslate = Op<MessageTranslateInput, MessageTranslateOutput>('message.translate');
   static const contactLoadList = Op<void, ContactLoadListOutput>('contact.loadList');
   static const contactSearchUser = Op<ContactSearchUserInput, ContactSearchUserOutput>('contact.searchUser');
   static const contactSendRequest = Op<ContactSendRequestInput, void>('contact.sendRequest');
@@ -1066,6 +1507,12 @@ abstract final class Ops {
   static const groupLeave = Op<GroupLeaveInput, void>('group.leave');
   static const groupDestroy = Op<GroupDestroyInput, void>('group.destroy');
   static const groupTransferOwner = Op<GroupTransferOwnerInput, void>('group.transferOwner');
+  static const threadCreate = Op<ThreadCreateInput, ThreadCreateOutput>('thread.create');
+  static const threadLoadList = Op<ThreadLoadListInput, ThreadLoadListOutput>('thread.loadList');
+  static const threadFetchDetail = Op<ThreadFetchDetailInput, ThreadFetchDetailOutput>('thread.fetchDetail');
+  static const threadUpdateName = Op<ThreadUpdateNameInput, void>('thread.updateName');
+  static const threadLeave = Op<ThreadLeaveInput, void>('thread.leave');
+  static const threadDestroy = Op<ThreadDestroyInput, void>('thread.destroy');
   static const membersSelect = Op<MembersSelectInput, MembersSelectOutput>('members.select');
   static const contactPick = Op<ContactPickInput, ContactPickOutput>('contact.pick');
   static const mediaPickImage = Op<MediaPickImageInput, MediaPickImageOutput>('media.pickImage');
@@ -1093,6 +1540,10 @@ abstract final class Ops {
   static const messageSendCardFlow = Op<MessageSendCardFlowInput, void>('message.sendCardFlow');
   static const messageSendVoiceFlow = Op<MessageSendVoiceFlowInput, void>('message.sendVoiceFlow');
   static const messageRecallFlow = Op<MessageRecallFlowInput, void>('message.recallFlow');
+  static const messageForwardFlow = Op<MessageForwardFlowInput, void>('message.forwardFlow');
+  static const messageForwardCombineFlow = Op<MessageForwardCombineFlowInput, void>('message.forwardCombineFlow');
+  static const messageReportFlow = Op<MessageReportFlowInput, void>('message.reportFlow');
+  static const threadCreateFlow = Op<ThreadCreateFlowInput, ThreadCreateFlowOutput>('thread.createFlow');
 }
 
 abstract final class Intents {
@@ -1118,6 +1569,11 @@ abstract final class Intents {
   static const conversationsNewChatTap = Intent<void>('conversations.newChatTap');
   static const newChatContactTap = Intent<NewChatContactTapPayload>('newChat.contactTap');
   static const newChatCreateGroupTap = Intent<void>('newChat.createGroupTap');
+  static const messageQuoteTap = Intent<MessageQuoteTapPayload>('message.quoteTap');
+  static const messageCombineTap = Intent<MessageCombineTapPayload>('message.combineTap');
+  static const messageThreadTap = Intent<MessageThreadTapPayload>('message.threadTap');
+  static const chatPinnedBannerTap = Intent<ChatPinnedBannerTapPayload>('chat.pinnedBannerTap');
+  static const groupDetailThreadsTap = Intent<GroupDetailThreadsTapPayload>('groupDetail.threadsTap');
 }
 
 abstract final class PageIds {
@@ -1153,6 +1609,18 @@ abstract final class PageIds {
   static const voiceRecorder = 'voiceRecorder';
   /// 确认框
   static const confirmDialog = 'confirmDialog';
+  /// 合并转发聊天记录详情
+  static const combineDetail = 'combineDetail';
+  /// 会话置顶消息列表
+  static const pinnedMessages = 'pinnedMessages';
+  /// 选择举报原因并填写说明
+  static const reportMessage = 'reportMessage';
+  /// 群话题列表
+  static const threadList = 'threadList';
+  /// 群话题聊天页
+  static const threadChat = 'threadChat';
+  /// 选择转发目标会话（联系人或群组）
+  static const forwardTarget = 'forwardTarget';
 }
 
 abstract final class EventNames {
@@ -1175,6 +1643,14 @@ abstract final class EventNames {
   /// kit 会先尝试通过 tokenProvider 续期
   static const authTokenWillExpire = 'auth.tokenWillExpire';
   static const authTokenExpired = 'auth.tokenExpired';
+  /// 消息内容被编辑
+  static const messageEdited = 'message.edited';
+  /// 消息置顶状态变更
+  static const messagePinnedChanged = 'message.pinnedChanged';
+  /// 消息表情回应变更
+  static const messageReactionChanged = 'message.reactionChanged';
+  /// 群话题创建、更新、解散或成员变更
+  static const threadChanged = 'thread.changed';
 }
 
 abstract final class FeatureIds {
@@ -1255,6 +1731,8 @@ abstract final class MessageTypeIds {
   static const location = 'location';
   /// 名片
   static const userCard = 'userCard';
+  /// 合并转发消息，预览为 [聊天记录]
+  static const combine = 'combine';
 }
 
 abstract final class BuiltinPluginIds {
@@ -1268,6 +1746,16 @@ abstract final class BuiltinPluginIds {
   static const media = 'builtin.media';
   /// 录音、发送、语音气泡和播放
   static const voice = 'builtin.voice';
+  /// 消息引用回复：输入框引用预览条、气泡内引用块、点击回跳原消息
+  static const quote = 'builtin.quote';
+  /// 消息编辑：已发文本消息编辑与“已编辑”角标展示
+  static const edit = 'builtin.edit';
+  /// 消息置顶：聊天页顶部置顶横幅、置顶/取消置顶与置顶消息列表
+  static const pin = 'builtin.pin';
+  /// 消息转发与多选：单条转发、多选工具栏、逐条/合并转发与聊天记录详情页
+  static const forward = 'builtin.forward';
+  /// 消息举报：举报原因选择弹窗与提交举报
+  static const report = 'builtin.report';
 }
 
 abstract final class FlowNames {
@@ -1293,6 +1781,14 @@ abstract final class FlowNames {
   static const messageSendCardFlow = 'message.sendCardFlow';
   static const messageSendVoiceFlow = 'message.sendVoiceFlow';
   static const messageRecallFlow = 'message.recallFlow';
+  /// 选择转发目标后逐条转发消息
+  static const messageForwardFlow = 'message.forwardFlow';
+  /// 选择转发目标后合并转发为一条聊天记录消息
+  static const messageForwardCombineFlow = 'message.forwardCombineFlow';
+  /// 选择举报分类与说明后提交举报
+  static const messageReportFlow = 'message.reportFlow';
+  /// 基于群消息创建话题并进入话题聊天页
+  static const threadCreateFlow = 'thread.createFlow';
 }
 
 abstract final class ContactAddFlowSteps {
@@ -1385,6 +1881,26 @@ abstract final class MessageSendVoiceFlowSteps {
 abstract final class MessageRecallFlowSteps {
   static const confirm = 'confirm';
   static const recall = 'recall';
+}
+
+abstract final class MessageForwardFlowSteps {
+  static const selectTarget = 'selectTarget';
+  static const forward = 'forward';
+}
+
+abstract final class MessageForwardCombineFlowSteps {
+  static const selectTarget = 'selectTarget';
+  static const forwardCombine = 'forwardCombine';
+}
+
+abstract final class MessageReportFlowSteps {
+  static const fillReason = 'fillReason';
+  static const report = 'report';
+}
+
+abstract final class ThreadCreateFlowSteps {
+  static const create = 'create';
+  static const openThread = 'openThread';
 }
 
 abstract final class ComposerPlusActions {
@@ -1583,5 +2099,21 @@ abstract final class FlowStepSpecs {
   static const messageRecallFlow = <FlowStepSpec>[
     FlowStepSpec('confirm', 'op', 'dialog.confirm'),
     FlowStepSpec('recall', 'op', 'message.recall'),
+  ];
+  static const messageForwardFlow = <FlowStepSpec>[
+    FlowStepSpec('selectTarget', 'page', 'forwardTarget'),
+    FlowStepSpec('forward', 'op', 'message.forward'),
+  ];
+  static const messageForwardCombineFlow = <FlowStepSpec>[
+    FlowStepSpec('selectTarget', 'page', 'forwardTarget'),
+    FlowStepSpec('forwardCombine', 'op', 'message.forwardCombine'),
+  ];
+  static const messageReportFlow = <FlowStepSpec>[
+    FlowStepSpec('fillReason', 'page', 'reportMessage'),
+    FlowStepSpec('report', 'op', 'message.report'),
+  ];
+  static const threadCreateFlow = <FlowStepSpec>[
+    FlowStepSpec('create', 'op', 'thread.create'),
+    FlowStepSpec('openThread', 'nav', 'threadChat'),
   ];
 }

@@ -95,6 +95,16 @@ class _EmChatPageState extends State<EmChatPage> {
         type: widget.conversationType,
       ),
     );
+    // 静默拉取会话置顶消息，驱动顶部置顶横幅刷新
+    try {
+      await _kit.run(
+        Ops.messageLoadPinned,
+        MessageLoadPinnedInput(
+          conversationId: widget.conversationId,
+          type: widget.conversationType,
+        ),
+      );
+    } catch (_) {}
     _scrollToBottom();
   }
 
@@ -298,6 +308,14 @@ class _EmChatPageState extends State<EmChatPage> {
         perform: () async =>
             _kit.emitFeatureUnavailable(FeatureIds.messageReport),
       ),
+      if (widget.conversationType == ConversationType.group)
+        EmAction(
+          id: MessageLongPressActions.thread,
+          label: '话题',
+          icon: Icons.forum_outlined,
+          perform: () async =>
+              _kit.emitFeatureUnavailable(FeatureIds.messageThread),
+        ),
     ];
 
     return _kit.resolveActions<Message>(
@@ -559,7 +577,8 @@ class _EmChatPageState extends State<EmChatPage> {
                           msg.type == MessageType.userCard ||
                           msg.type == MessageType.image ||
                           msg.type == MessageType.video ||
-                          msg.type == MessageType.file;
+                          msg.type == MessageType.file ||
+                          msg.type == MessageType.combine;
 
                       // 设计稿微直角气泡圆角：己方右上角 4px，对方左上角 4px
                       final bubbleRadius = isSelf
@@ -604,126 +623,204 @@ class _EmChatPageState extends State<EmChatPage> {
                         ),
                       );
 
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Column(
-                          crossAxisAlignment: isSelf
-                              ? CrossAxisAlignment.end
-                              : CrossAxisAlignment.start,
-                          children: [
-                            // 居中时间分组条（替代每条气泡下的重复时间戳）
-                            if (showTimeDivider && timeLabel.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(
-                                  top: 4,
-                                  bottom: 10,
-                                ),
-                                child: Center(
-                                  child: Container(
-                                    key: Key('em_msg_time_${msg.messageId}'),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 3,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: EmColors.soft,
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Text(
-                                      timeLabel,
-                                      style: const TextStyle(
-                                        fontSize: 11.5,
-                                        color: EmColors.muted,
-                                        fontWeight: FontWeight.w500,
+                      return ValueListenableBuilder<bool>(
+                        valueListenable: _kit.dataLayer.multiSelectMode,
+                        builder: (context, isMultiSelect, _) {
+                          return ValueListenableBuilder<Set<String>>(
+                            valueListenable: _kit.dataLayer.selectedMessageIds,
+                            builder: (context, selectedIds, _) {
+                              final checked =
+                                  selectedIds.contains(msg.messageId);
+                              return ValueListenableBuilder<String?>(
+                                valueListenable:
+                                    _kit.dataLayer.highlightedMessageId,
+                                builder: (context, highlightedId, _) {
+                                  final isHighlighted =
+                                      highlightedId == msg.messageId;
+                                  return GestureDetector(
+                                    onTap: isMultiSelect
+                                        ? () => _kit.dataLayer
+                                            .toggleMessageSelection(
+                                            msg.messageId,
+                                          )
+                                        : null,
+                                    child: AnimatedContainer(
+                                      duration:
+                                          const Duration(milliseconds: 240),
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 6,
                                       ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            _kit.renderSlot<Message>(
-                              SlotIds.messageBubbleTop,
-                              context,
-                              msg,
-                              const SizedBox.shrink(),
-                            ),
-                            Row(
-                              mainAxisAlignment: isSelf
-                                  ? MainAxisAlignment.end
-                                  : MainAxisAlignment.start,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (!isSelf) ...[
-                                  EmAvatar(
-                                    name: senderName,
-                                    seed: msg.from,
-                                    avatarUrl: senderUser?.avatarUrl,
-                                    size: 36,
-                                    borderRadius: 10,
-                                  ),
-                                  const SizedBox(width: 8),
-                                ],
-                                Flexible(
-                                  child: Column(
-                                    crossAxisAlignment: isSelf
-                                        ? CrossAxisAlignment.end
-                                        : CrossAxisAlignment.start,
-                                    children: [
-                                      if (!isSelf &&
-                                          widget.conversationType ==
-                                              ConversationType.group)
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            left: 2,
-                                            bottom: 3,
-                                          ),
-                                          child: Text(
-                                            senderName,
-                                            style: const TextStyle(
-                                              fontSize: 11,
-                                              color: EmColors.muted,
-                                            ),
-                                          ),
-                                        ),
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.center,
+                                      decoration: isHighlighted
+                                          ? BoxDecoration(
+                                              color: EmColors.brand
+                                                  .withValues(alpha: 0.12),
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                            )
+                                          : null,
+                                      child: Column(
+                                        crossAxisAlignment: isSelf
+                                            ? CrossAxisAlignment.end
+                                            : CrossAxisAlignment.start,
                                         children: [
-                                          if (isSelf)
-                                            _kit.renderSlot<Message>(
-                                              SlotIds.messageStatus,
-                                              context,
-                                              msg,
-                                              _buildStatusIndicator(msg),
+                                          // 居中时间分组条（替代每条气泡下的重复时间戳）
+                                          if (showTimeDivider &&
+                                              timeLabel.isNotEmpty)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                top: 4,
+                                                bottom: 10,
+                                              ),
+                                              child: Center(
+                                                child: Container(
+                                                  key: Key(
+                                                    'em_msg_time_${msg.messageId}',
+                                                  ),
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 3,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: EmColors.soft,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                      10,
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    timeLabel,
+                                                    style: const TextStyle(
+                                                      fontSize: 11.5,
+                                                      color: EmColors.muted,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
                                             ),
-                                          Flexible(child: bubble),
+                                          _kit.renderSlot<Message>(
+                                            SlotIds.messageBubbleTop,
+                                            context,
+                                            msg,
+                                            const SizedBox.shrink(),
+                                          ),
+                                          Row(
+                                            mainAxisAlignment: isSelf
+                                                ? MainAxisAlignment.end
+                                                : MainAxisAlignment.start,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              if (isMultiSelect)
+                                                Checkbox(
+                                                  key: Key(
+                                                    'em_msg_check_${msg.messageId}',
+                                                  ),
+                                                  value: checked,
+                                                  activeColor: EmColors.brand,
+                                                  onChanged: (_) => _kit
+                                                      .dataLayer
+                                                      .toggleMessageSelection(
+                                                    msg.messageId,
+                                                  ),
+                                                ),
+                                              if (!isSelf) ...[
+                                                EmAvatar(
+                                                  name: senderName,
+                                                  seed: msg.from,
+                                                  avatarUrl:
+                                                      senderUser?.avatarUrl,
+                                                  size: 36,
+                                                  borderRadius: 10,
+                                                ),
+                                                const SizedBox(width: 8),
+                                              ],
+                                              Flexible(
+                                                child: Column(
+                                                  crossAxisAlignment: isSelf
+                                                      ? CrossAxisAlignment.end
+                                                      : CrossAxisAlignment
+                                                          .start,
+                                                  children: [
+                                                    if (!isSelf &&
+                                                        widget.conversationType ==
+                                                            ConversationType
+                                                                .group)
+                                                      Padding(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .only(
+                                                          left: 2,
+                                                          bottom: 3,
+                                                        ),
+                                                        child: Text(
+                                                          senderName,
+                                                          style:
+                                                              const TextStyle(
+                                                            fontSize: 11,
+                                                            color:
+                                                                EmColors.muted,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .center,
+                                                      children: [
+                                                        if (isSelf)
+                                                          _kit.renderSlot<
+                                                              Message>(
+                                                            SlotIds
+                                                                .messageStatus,
+                                                            context,
+                                                            msg,
+                                                            _buildStatusIndicator(
+                                                              msg,
+                                                            ),
+                                                          ),
+                                                        Flexible(child: bubble),
+                                                      ],
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              if (isSelf) ...[
+                                                const SizedBox(width: 8),
+                                                EmAvatar(
+                                                  name: senderName.isNotEmpty
+                                                      ? senderName
+                                                      : '我',
+                                                  seed: msg.from.isNotEmpty
+                                                      ? msg.from
+                                                      : 'me',
+                                                  avatarUrl:
+                                                      senderUser?.avatarUrl,
+                                                  size: 36,
+                                                  borderRadius: 10,
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          _kit.renderSlot<Message>(
+                                            SlotIds.messageBubbleBottom,
+                                            context,
+                                            msg,
+                                            const SizedBox.shrink(),
+                                          ),
                                         ],
                                       ),
-                                    ],
-                                  ),
-                                ),
-                                if (isSelf) ...[
-                                  const SizedBox(width: 8),
-                                  EmAvatar(
-                                    name: senderName.isNotEmpty
-                                        ? senderName
-                                        : '我',
-                                    seed: msg.from.isNotEmpty ? msg.from : 'me',
-                                    avatarUrl: senderUser?.avatarUrl,
-                                    size: 36,
-                                    borderRadius: 10,
-                                  ),
-                                ],
-                              ],
-                            ),
-                            _kit.renderSlot<Message>(
-                              SlotIds.messageBubbleBottom,
-                              context,
-                              msg,
-                              const SizedBox.shrink(),
-                            ),
-                          ],
-                        ),
+                                    ),
+                                  );
+                                },
+                              );
+                            },
+                          );
+                        },
                       );
                     },
                   );
@@ -738,16 +835,23 @@ class _EmChatPageState extends State<EmChatPage> {
             widget.conversationId,
             const SizedBox.shrink(),
           ),
-          // 底部输入栏：语音切换 / 输入框 / 表情 / + 或 发送按钮
-          Container(
-            decoration: const BoxDecoration(
-              color: EmColors.surface,
-              border: Border(top: BorderSide(color: EmColors.line, width: 0.8)),
-            ),
-            child: SafeArea(
-              top: false,
-              bottom: !_plusPanelOpen && !_emojiPanelOpen,
-              child: Padding(
+          // 底部输入栏：多选模式下自动隐藏，交由 composer.bottom 插槽展示多选工具栏
+          ValueListenableBuilder<bool>(
+            valueListenable: _kit.dataLayer.multiSelectMode,
+            builder: (context, isMultiSelect, child) {
+              if (isMultiSelect) return const SizedBox.shrink();
+              return child!;
+            },
+            child: Container(
+              decoration: const BoxDecoration(
+                color: EmColors.surface,
+                border:
+                    Border(top: BorderSide(color: EmColors.line, width: 0.8)),
+              ),
+              child: SafeArea(
+                top: false,
+                bottom: !_plusPanelOpen && !_emojiPanelOpen,
+                child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                 child: Row(
                   // 多行输入增高时，语音/表情/加号/发送按钮稳稳锚定底部对齐
@@ -972,6 +1076,7 @@ class _EmChatPageState extends State<EmChatPage> {
                   ],
                 ),
               ),
+            ),
             ),
           ),
           // 输入框下方插槽

@@ -2,8 +2,10 @@
 
 > 基于环信官方 **Flutter 5.x SDK（`im_flutter_sdk ^5.1.0`）** 从头自研的即时通讯 UI 组件库，面向 Flutter 3+ / Dart 开发者，提供开箱即用的会话列表、单聊、群聊、通讯录、好友申请及七类常用消息能力，同时开放五档 UI 定制、四档行为介入与插件化扩展架构。
 
-- **当前版本**：`0.2.5`（语义化版本管理，与环信 SDK 的 `5.x` 版本独立）
-- **Flutter Package 名称**：`emkit`（位于本仓库 `emkit/` 目录）
+- **当前版本**：`0.3.0`（语义化版本管理，与环信 SDK 的 `5.x` 版本独立）
+- **Flutter Package 名称**：
+  - 核心组件库：`emkit`（位于 `emkit/` 目录）
+  - 二期独立插件包：`emkit_reaction`（`plugin.reaction`）、`emkit_thread`（`plugin.thread`）、`emkit_translate`（`plugin.translate`）
 - **核心设计主色**：翡翠绿 `#0E8A78`（浅灰绿背景 `#F2F5F4`、纯白卡片 `#FFFFFF`）
 
 ---
@@ -42,6 +44,16 @@ im_flutter_sdk (5.x)  ──▶  emkit (UIKit)  ──▶  宿主 App / Demo
   - 右侧竖排 `A–Z #` 字母索引条支持点击与连续侧滑快速定位，当前命中字母以翡翠绿 `#0E8A78` 圆底高亮，滑动时屏幕中央弹出半透明字母气泡。
   - 支持「新的朋友」申请列表（含验证附言与同意/拒绝操作）、用户搜索加好友（`Ops.contactSearchUser` 可覆盖对接业务模糊搜索）。
 - **群组管理（`EmGroupListPage`、`EmCreateGroupPage`、`EmGroupDetailPage`、`EmGroupMemberListPage`）**：支持多选好友建群、查看/修改群信息、成员列表、邀请/移除成员、设置管理员、转让群主、退出群聊与解散群聊（危险操作统一二次确认）。
+- **二期内置扩展插件（默认加载，支持宿主通过 `replaces` 替换）**：
+  - **引用回复（`builtin.quote`）**：长按引用、输入框上方引用预览条、`beforeSend` 写入 `ext['msgQuote']`、气泡顶引用块点击跳转高亮原消息。
+  - **消息编辑（`builtin.edit`）**：己方文本消息编辑弹窗与气泡下方「已编辑」标注。
+  - **消息置顶（`builtin.pin`）**：长按置顶/取消置顶、聊天页顶部 `chat.banner` 置顶横幅与置顶消息列表页（`EmPinnedMessagesPage`）。
+  - **消息转发与多选（`builtin.forward`）**：单条转发、多选复选框与底部工具栏（逐条转发/合并转发/批量删除）、合并转发卡片（`EmCombineBubble`）、聊天记录详情页（`EmCombineDetailPage`）与转发目标选择页（`EmForwardTargetPage`）。
+  - **消息举报（`builtin.report`）**：举报原因分类页（`EmReportMessagePage`）与 `Ops.messageReport`。
+- **二期独立插件 Package（按需引入，显式注入 `EmKitConfig.plugins`）**：
+  - **`emkit_reaction`（`plugin.reaction`）**：快捷表情栏、气泡下方回应胶囊（计数/翡翠绿高亮/点击切换）与回应成员详情弹窗。
+  - **`emkit_thread`（`plugin.thread`）**：群消息话题入口条、群详情「群话题」入口、群话题列表页（`EmThreadListPage`）与话题聊天页（`EmThreadChatPage`）。
+  - **`emkit_translate`（`plugin.translate`）**：默认走环信 SDK 翻译（未开通时优雅提示），支持 `translateProvider` 自定义接管与 `fallbackProvider` 演示回退，气泡下方渲染译文卡片（含收起按钮）。
 
 ---
 

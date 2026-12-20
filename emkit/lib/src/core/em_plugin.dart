@@ -48,8 +48,14 @@ abstract class EmPluginApi {
   /// 注册菜单类扩展点过滤函数
   void registerActionsFilter<T>(String actionListId, EmActionsFilter<T> filter);
 
-  /// 注册渲染插槽
+  /// 注册渲染插槽（同一插槽允许多个插件有序叠加，不互相覆盖）
   void registerSlot<T>(String slotId, EmSlotBuilder<T> builder);
+
+  /// 添加发送前消息中间件（例如引用回复写入 ext）
+  void addBeforeSendMiddleware(EmBeforeSendMiddleware middleware);
+
+  /// 添加接收后消息中间件
+  void addAfterReceiveMiddleware(EmAfterReceiveMiddleware middleware);
 
   /// 声明该插件在运行时需要用到的外部 Op（setup 结束时校验必须已注册）
   void declareRequiredOp(String opName);

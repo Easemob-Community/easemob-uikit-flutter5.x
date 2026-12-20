@@ -71,6 +71,8 @@ class _EmConversationListPageState extends State<EmConversationListPage> {
         return '[位置] ${msg.location?.name ?? ''}';
       case MessageType.userCard:
         return '[名片] ${msg.card?.nickname ?? msg.card?.userId ?? ''}';
+      case MessageType.combine:
+        return '[聊天记录]';
     }
   }
 
