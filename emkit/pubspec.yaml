@@ -1,6 +1,6 @@
 name: emkit
-description: "A new Flutter package project."
-version: 0.0.1
+description: "环信 UIKit 5.x Flutter 组件库（基于 im_flutter_sdk 5.x）"
+version: 0.1.0
 homepage:
 
 environment:

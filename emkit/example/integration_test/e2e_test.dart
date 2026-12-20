@@ -1,28 +1,39 @@
-// emkit 第四轮 E2E 集成测试（真实 im_flutter_sdk 5.1.0）
-// 运行: flutter test integration_test -d emulator-5556
+// emkit 一期全量真实 SDK E2E 集成测试（im_flutter_sdk 5.1.0 + EmKit）
+// 运行命令（iOS 模拟器）：
+//   flutter test integration_test/e2e_test.dart -d 97F396F3-C313-457F-99DF-055697500530
 //
 // 测试用户: emkit_flutter_a
-// server-demo:  http://10.0.2.2:3917  （Android 模拟器访问宿主 localhost）
-// peer-bot:     http://10.0.2.2:3918
-// AppKey: 从 /api/login 返回，不写死
-// 注意: integration_test 代码运行在 Android 设备进程中
+// 对端用户: emkit_bot（由 peer-bot 驱动）
+// 本地服务: server-demo (3000) / peer-bot (3918)
 
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'package:flutter_test/flutter_test.dart';
-import 'package:integration_test/integration_test.dart';
-import 'package:im_flutter_sdk/im_flutter_sdk.dart';
 
-// ---- 配置 ----
-const _serverDemo = 'http://10.0.2.2:3917';
-const _peerBot = 'http://10.0.2.2:3918';
+import 'package:emkit/emkit.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:im_flutter_sdk/im_flutter_sdk.dart' as em;
+import 'package:integration_test/integration_test.dart';
+
+// ---- 环境配置（iOS 模拟器直连 127.0.0.1，Android 模拟器走 10.0.2.2）----
+String get _host => Platform.isAndroid ? '10.0.2.2' : '127.0.0.1';
+String get _serverDemo => 'http://$_host:3000';
+String get _peerBot => 'http://$_host:3918';
+
 const _deviceUser = 'emkit_flutter_a';
 const _botUser = 'emkit_bot';
 const _password = 'emkit-e2e-pass';
 
-// ---- HTTP helpers ----
+/// 生成纯字母随机标签（避免触发测试环境内容审核数字规则 MODERATION_001）
+String _alphaTag([int length = 8]) {
+  final rnd = Random();
+  return List.generate(length, (_) => String.fromCharCode(97 + rnd.nextInt(26)))
+      .join();
+}
+
+// ---- HTTP 工具函数 ----
 
 Future<Map<String, dynamic>> _post(String url, Map<String, dynamic> body) async {
   final client = HttpClient();
@@ -50,6 +61,14 @@ Future<Map<String, dynamic>> _get(String url) async {
   }
 }
 
+Future<String> _fetchToken(String userId) async {
+  final resp = await _post(
+    '$_serverDemo/api/login',
+    {'username': userId, 'password': _password},
+  );
+  return resp['token'] as String;
+}
+
 Future<String> _botSend(String text, {Map<String, dynamic>? ext}) async {
   final body = <String, dynamic>{'to': _deviceUser, 'text': text};
   if (ext != null) body['ext'] = ext;
@@ -61,436 +80,580 @@ Future<String> _botSend(String text, {Map<String, dynamic>? ext}) async {
 }
 
 Future<List<Map<String, dynamic>>> _botInbox({int since = 0}) async {
-  final result = await _get(
-      '$_peerBot/inbox?from=$_deviceUser&since=$since');
+  final result = await _get('$_peerBot/inbox?from=$_deviceUser&since=$since');
   final msgs = result['messages'] as List;
   return msgs.cast<Map<String, dynamic>>();
 }
 
-// ---- 测试本体 ----
+/// 构造待发送的 catalog Message
+Message _buildMsg({
+  required String to,
+  required ConversationType convType,
+  required MessageType type,
+  String? text,
+  Attachment? attachment,
+  Location? location,
+  UserCard? card,
+  Map<String, String> ext = const {},
+}) {
+  final now = DateTime.now().millisecondsSinceEpoch;
+  return Message(
+    messageId: 'local-$now-${Random().nextInt(9999)}',
+    localId: 'local-$now-${Random().nextInt(9999)}',
+    conversationId: to,
+    conversationType: convType,
+    from: _deviceUser,
+    to: to,
+    type: type,
+    text: text,
+    attachment: attachment,
+    location: location,
+    card: card,
+    timestamp: now,
+    localTimestamp: now,
+    status: MessageStatus.sending,
+    direction: MessageDirection.send,
+    ext: ext,
+  );
+}
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  // step 1: 拿到 appKey 和 token（在 setUpAll 里做）
-  String? appKey;
-  String? token;
+  late String appKey;
 
   setUpAll(() async {
-    // 确保设备用户存在
+    // 1. 确保设备用户在 server-demo 与环信后端均已存在
+    await _post(
+      '$_serverDemo/api/register',
+      {'username': _deviceUser, 'password': _password},
+    );
     await _post('$_peerBot/users/ensure', {
       'users': [_deviceUser],
     });
 
-    // 获取 appKey 和 token
+    // 2. 从 server-demo 获取 AppKey（不写死）
     final resp = await _post(
       '$_serverDemo/api/login',
       {'username': _deviceUser, 'password': _password},
     );
     appKey = resp['appKey'] as String;
-    token = resp['token'] as String;
+
+    // 3. 宿主初始化环信 5.x SDK
+    await em.ChatClient.getInstance.init(em.ChatOptions.withAppKey(appKey));
+    await em.ChatClient.getInstance.startCallback();
+
+    // 4. 通过 EmKit.setup 接入已初始化的 SDK
+    EmKit.instance.setup(
+      em.ChatClient.getInstance,
+      EmKitConfig(tokenProvider: _fetchToken),
+    );
   });
 
-  group('emkit E2E — Flutter im_flutter_sdk 5.1.0', () {
-    // ---- E1 登录 / connection.changed connected ----
-    testWidgets('E1 登录 & connection.changed', (tester) async {
-      expect(appKey, isNotNull);
-      expect(token, isNotNull);
+  group('emkit 一期全量 E2E — Flutter im_flutter_sdk 5.1.0', () {
+    // ---- E1 登录 & connection.changed ----
+    testWidgets('E1 登录与连接状态变更', (tester) async {
+      final kit = EmKit.instance;
+      final connected = Completer<void>();
+      final cancel = kit.events.on(EventNames.connectionChanged, (e) {
+        final payload = e.payload as ConnectionChangedPayload;
+        if (payload.state == ConnectionState.connected && !connected.isCompleted) {
+          connected.complete();
+        }
+      });
 
-      await ChatClient.getInstance.init(ChatOptions.withAppKey(appKey!));
+      await kit.login(_deviceUser);
+      await connected.future.timeout(const Duration(seconds: 15));
+      cancel();
 
-      final connCompleter = Completer<void>();
-      ChatClient.getInstance.addConnectionEventHandler(
-        'e1',
-        ConnectionEventHandler(
-          onConnected: () => connCompleter.complete(),
-        ),
-      );
-
-      await ChatClient.getInstance.loginWithToken(_deviceUser, token!);
-      await connCompleter.future.timeout(const Duration(seconds: 10));
-
-      final uid = ChatClient.getInstance.currentUserId;
-      expect(uid, _deviceUser);
-      ChatClient.getInstance.removeConnectionEventHandler('e1');
+      expect(kit.currentUserId, _deviceUser);
     });
 
-    // ---- E2 离线消息 & 会话列表 ----
-    testWidgets('E2 离线消息与会话列表 unread=3', (tester) async {
-      // 先 logout，让 bot 发 3 条"离线"消息，再 login
-      await ChatClient.getInstance.logout();
+    // ---- E2 离线消息与会话列表 ----
+    testWidgets('E2 离线消息与会话列表未读计数', (tester) async {
+      final kit = EmKit.instance;
+      await kit.logout();
       await Future.delayed(const Duration(seconds: 1));
 
-      await _botSend('offline 1');
-      await _botSend('offline 2');
-      final lastText = 'offline 3';
+      final tag = _alphaTag();
+      await _botSend('offline alpha $tag');
+      await _botSend('offline bravo $tag');
+      final lastText = 'offline charlie $tag';
       await _botSend(lastText);
 
       await Future.delayed(const Duration(seconds: 1));
 
-      // 重新登录
-      final resp = await _post(
-        '$_serverDemo/api/login',
-        {'username': _deviceUser, 'password': _password},
-      );
-      final freshToken = resp['token'] as String;
+      final connected = Completer<void>();
+      final cancel = kit.events.on(EventNames.connectionChanged, (e) {
+        final p = e.payload as ConnectionChangedPayload;
+        if (p.state == ConnectionState.connected && !connected.isCompleted) {
+          connected.complete();
+        }
+      });
 
-      final connCompleter = Completer<void>();
-      final syncCompleter = Completer<void>();
-      ChatClient.getInstance.addConnectionEventHandler(
-        'e2',
-        ConnectionEventHandler(
-          onConnected: () {
-            if (!connCompleter.isCompleted) connCompleter.complete();
-          },
-          onOfflineMessageSyncFinish: () {
-            if (!syncCompleter.isCompleted) syncCompleter.complete();
-          },
-        ),
-      );
-      await ChatClient.getInstance.loginWithToken(_deviceUser, freshToken);
-      await connCompleter.future.timeout(const Duration(seconds: 15));
-      // 等待离线消息拉取完成（onOfflineMessageSyncFinish），最多 20s 后降级为固定延迟
-      try {
-        await syncCompleter.future.timeout(const Duration(seconds: 20));
-      } on TimeoutException {
-        await Future.delayed(const Duration(seconds: 2));
-      }
-      ChatClient.getInstance.removeConnectionEventHandler('e2');
-      // 额外缓冲：等待本地 DB 写入完成
-      await Future.delayed(const Duration(seconds: 1));
+      await kit.login(_deviceUser);
+      await connected.future.timeout(const Duration(seconds: 15));
+      cancel();
 
-      final convs = await ChatClient.getInstance.chatManager.loadAllConversations();
-      final botConv = convs.firstWhere(
-        (c) => c.id == _botUser,
-        orElse: () => throw TestFailure('未找到与 $_botUser 的会话'),
-      );
-
-      final unread = await botConv.unreadCount();
-      expect(unread, greaterThanOrEqualTo(3), reason: 'unread>=3');
-
-      final lastMsg = await botConv.latestMessage();
-      expect(lastMsg, isNotNull);
-      expect((lastMsg!.body as ChatTextMessageBody).content, lastText);
-    });
-
-    // ---- E3 打开会话，消息顺序，markRead ----
-    testWidgets('E3 打开会话 & markRead', (tester) async {
-      final conv = await ChatClient.getInstance.chatManager.getConversation(
-        _botUser,
-        type: ChatConversationType.Chat,
-      );
-      expect(conv, isNotNull);
-
-      final msgs = await conv!.loadMessages(loadCount: 20);
-      // 消息应按 serverTime 升序排列
-      expect(msgs.length, greaterThanOrEqualTo(3));
-      for (int i = 1; i < msgs.length; i++) {
-        expect(msgs[i].serverTime, greaterThanOrEqualTo(msgs[i - 1].serverTime),
-            reason: '消息未按时间升序');
+      // 轮询等待离线消息同步落库（最多 15 秒）
+      Conversation? botConv;
+      for (int i = 0; i < 15; i++) {
+        final out = await kit.run(
+          Ops.conversationLoadList,
+          const ConversationLoadListInput(),
+        );
+        final matched =
+            out.items.where((c) => c.conversationId == _botUser).toList();
+        if (matched.isNotEmpty &&
+            matched.first.unreadCount >= 3 &&
+            matched.first.lastMessage?.text == lastText) {
+          botConv = matched.first;
+          break;
+        }
+        await Future.delayed(const Duration(seconds: 1));
       }
 
-      // markRead
-      await ChatClient.getInstance.chatManager
-          .clearConversationUnreadMessageCount(_botUser);
-      final conv2 = await ChatClient.getInstance.chatManager.getConversation(
-        _botUser,
-        type: ChatConversationType.Chat,
-        createIfNeed: false,
-      );
-      final unread = await conv2!.unreadCount();
-      expect(unread, 0);
+      expect(botConv, isNotNull, reason: '应收到 3 条以上离线消息并出现在会话列表中');
+      expect(botConv!.unreadCount, greaterThanOrEqualTo(3));
+      expect(botConv.lastMessage?.text, lastText);
     });
 
-    // ---- E4 发送：sending -> sent，只有一条，bot 收到 ----
-    testWidgets('E4 发送消息', (tester) async {
-      final sendTimestamp = DateTime.now().millisecondsSinceEpoch;
-      // 运行标记：确保 bot inbox 检查唯一（避免与前次运行混淆）
-      final runId = sendTimestamp.toString();
+    // ---- E3 打开会话、历史消息顺序与标已读 ----
+    testWidgets('E3 历史消息升序加载与 conversation.markRead', (tester) async {
+      final kit = EmKit.instance;
+      kit.dataLayer.activateMessageWindow(_botUser, ConversationType.single);
 
-      // 追踪 msgId 变化
-      String? localIdCapture;
-      String? serverIdCapture;
-
-      final sdkMsg = ChatMessage.createTxtSendMessage(
-        targetId: _botUser,
-        content: 'hello from flutter',
-      );
-      // 写入运行标记到 ext，bot inbox 检查时用以唯一匹配
-      sdkMsg.attributes = {'runId': runId};
-
-      // 发送中状态：status = PROGRESS
-      expect(sdkMsg.status == MessageStatus.CREATE, isTrue);
-
-      // 注册 MessageEvent 监听
-      final successCompleter = Completer<ChatMessage>();
-      ChatClient.getInstance.chatManager.addMessageEvent(
-        'e4',
-        ChatMessageEvent(
-          onSuccess: (localId, serverMsg) {
-            localIdCapture = localId;
-            serverIdCapture = serverMsg.msgId;
-            if (!successCompleter.isCompleted) {
-              successCompleter.complete(serverMsg);
-            }
-          },
+      final history = await kit.run(
+        Ops.messageLoadHistory,
+        const MessageLoadHistoryInput(
+          conversationId: _botUser,
+          type: ConversationType.single,
+          limit: 20,
         ),
       );
-
-      // 记录本地 id（此时 _msgId 为 null，getter 返回 _msgLocalId）
-      localIdCapture = sdkMsg.msgId;
-
-      // 发送
-      await ChatClient.getInstance.chatManager.sendMessage(sdkMsg);
-      // 实测：sendMessage 返回时 sdkMsg.status = PROGRESS（非 SUCCESS）。
-      // SDK Dart 层的 sendMessage 只 copy from/to/status，不更新 _msgId。
-      // 真正的 SUCCESS 状态和服务端 id 通过 ChatMessageEvent.onSuccess 异步到达。
-      expect(sdkMsg.status, anyOf(MessageStatus.SUCCESS, MessageStatus.PROGRESS));
-
-      // 等待 ChatMessageEvent.onSuccess 携带服务端 id
-      await successCompleter.future.timeout(const Duration(seconds: 10));
-      ChatClient.getInstance.chatManager.removeMessageEvent('e4');
-
-      // Q1: msgId 确实通过 ChatMessageEvent.onSuccess 拿到服务端 id
-      expect(serverIdCapture, isNotNull);
-      expect(serverIdCapture, isNot(equals(localIdCapture)),
-          reason: '服务端 id 应与本地 id 不同');
-
-      // 验证窗口中只有一条（从 SDK 加载）
-      final conv = await ChatClient.getInstance.chatManager.getConversation(
-        _botUser,
-        type: ChatConversationType.Chat,
-      );
-      final windowMsgs = await conv!.loadMessages(loadCount: 50);
-      final sendMsgs = windowMsgs
-          .where((m) =>
-              m.direction == MessageDirection.SEND &&
-              m.body is ChatTextMessageBody &&
-              (m.body as ChatTextMessageBody).content == 'hello from flutter' &&
-              m.attributes?['runId'] == runId)
-          .toList();
-      expect(sendMsgs.length, 1, reason: '窗口中只应有一条发送消息');
-
-      // bot 收件箱（严格检查）：匹配 text + runId，确保本次运行的消息到达 bot
-      await Future.delayed(const Duration(seconds: 3));
-      final inbox = await _botInbox(since: sendTimestamp);
-      final received = inbox.where((m) =>
-          m['text'] == 'hello from flutter' &&
-          (m['ext'] as Map?)?['runId'] == runId).toList();
-      expect(received.length, greaterThanOrEqualTo(1), reason: 'bot 应收到带 runId 的消息');
-
-      // ---- 内容审核探针：设备侧发送含数字文本 'abc123'，验证 IM server 审核行为 ----
-      // 目的：观察 ChatMessageEvent.onSuccess 还是 onError 触发，及错误码
-      final probeMsg = ChatMessage.createTxtSendMessage(
-        targetId: _botUser,
-        content: 'abc123',
-      );
-      final probeSuccessCompleter = Completer<String>();
-      final probeErrorCompleter = Completer<String>();
-      ChatClient.getInstance.chatManager.addMessageEvent(
-        'e4probe',
-        ChatMessageEvent(
-          onSuccess: (localId, serverMsg) {
-            if (!probeSuccessCompleter.isCompleted) {
-              probeSuccessCompleter.complete('SUCCESS serverId=${serverMsg.msgId}');
-            }
-          },
-          onError: (localId, msg, error) {
-            if (!probeErrorCompleter.isCompleted) {
-              probeErrorCompleter.complete('ERROR code=${error.code} desc=${error.description}');
-            }
-          },
-        ),
-      );
-      await ChatClient.getInstance.chatManager.sendMessage(probeMsg);
-      String probeResult;
-      try {
-        probeResult = await Future.any([
-          probeSuccessCompleter.future,
-          probeErrorCompleter.future,
-        ]).timeout(const Duration(seconds: 10));
-      } on TimeoutException {
-        probeResult = 'TIMEOUT';
+      expect(history.items.length, greaterThanOrEqualTo(3));
+      for (int i = 1; i < history.items.length; i++) {
+        expect(
+          history.items[i].timestamp,
+          greaterThanOrEqualTo(history.items[i - 1].timestamp),
+        );
       }
-      ChatClient.getInstance.chatManager.removeMessageEvent('e4probe');
-      // ignore: avoid_print
-      print('[E4 PROBE] "abc123" moderation → $probeResult');
-    });
 
-    // ---- E5 在线接收：出现一次，unread 保持 0 ----
-    testWidgets('E5 在线接收', (tester) async {
-      // 先 markRead 确保 unread=0
-      await ChatClient.getInstance.chatManager
-          .clearConversationUnreadMessageCount(_botUser);
-
-      // 记录时间戳
-      // Bot-sent text must be letters/spaces only: digits are rejected by the test
-      // app's content moderation (MODERATION_001).
-      final tag = List.generate(8, (_) => String.fromCharCode(97 + Random().nextInt(26))).join();
-      final msgText = 'emkit e five message $tag';
-      final Completer<ChatMessage> receiveCompleter = Completer();
-
-      ChatClient.getInstance.chatManager.addEventHandler(
-        'e5',
-        ChatEventHandler(
-          onMessagesReceived: (msgs) {
-            for (final m in msgs) {
-              if (m.body is ChatTextMessageBody &&
-                  (m.body as ChatTextMessageBody).content == msgText) {
-                if (!receiveCompleter.isCompleted) receiveCompleter.complete(m);
-              }
-            }
-          },
+      await kit.run(
+        Ops.conversationMarkRead,
+        const ConversationMarkReadInput(
+          conversationId: _botUser,
+          type: ConversationType.single,
         ),
       );
 
-      // bot 发消息
-      await _botSend(msgText);
-
-      // 等待收到（在线推送最多 20s）
-      await receiveCompleter.future.timeout(const Duration(seconds: 20));
-      ChatClient.getInstance.chatManager.removeEventHandler('e5');
-
-      // 从 SDK 读消息列表，验证唯一
-      final conv = await ChatClient.getInstance.chatManager.getConversation(
-        _botUser,
-        type: ChatConversationType.Chat,
+      final listOut = await kit.run(
+        Ops.conversationLoadList,
+        const ConversationLoadListInput(),
       );
-      final msgs = await conv!.loadMessages(loadCount: 50);
-      final matched = msgs
-          .where((m) =>
-              m.body is ChatTextMessageBody &&
-              (m.body as ChatTextMessageBody).content == msgText)
-          .toList();
-      expect(matched.length, 1, reason: '在线消息应只出现一次');
-
-      // unread 未变（聊天窗口打开时收消息不增加未读）
-      // 注意：这里只验证我们没有因 SDK 回调重复导致问题
-      // （markRead 由 conversation.markRead 操作在打开会话时调用）
+      final botConv =
+          listOut.items.firstWhere((c) => c.conversationId == _botUser);
+      expect(botConv.unreadCount, 0);
     });
 
-    // ---- E6 拦截 message.send，写入 ext.emkitTrace ----
-    testWidgets('E6 拦截写回 ext', (tester) async {
-      final traceValue = 'trace-${Random().nextInt(999999)}';
+    // ---- E4 发送文本消息：localId -> serverId，不重复，bot 收到 ----
+    testWidgets('E4 通过 Ops.messageSend 发送文本消息并校验对端收件箱', (tester) async {
+      final kit = EmKit.instance;
+      kit.dataLayer.activateMessageWindow(_botUser, ConversationType.single);
+
       final sendTs = DateTime.now().millisecondsSinceEpoch;
+      final tag = _alphaTag();
+      final text = 'hello from flutter phase one $tag';
 
-      // 通过 KitSdk 注册 message.send 操作并 intercept
-      // （这里直接用 SDK + DataLayer 演示数据层的 intercept 逻辑）
-      // 创建消息并手动注入 ext（模拟 intercept 修改 input）
-      final sdkMsg = ChatMessage.createTxtSendMessage(
-        targetId: _botUser,
-        content: 'intercepted msg',
+      final msg = _buildMsg(
+        to: _botUser,
+        convType: ConversationType.single,
+        type: MessageType.text,
+        text: text,
+        ext: {'runTag': tag},
       );
-      sdkMsg.attributes = {'emkitTrace': traceValue};
 
-      final successCompleter = Completer<ChatMessage>();
-      ChatClient.getInstance.chatManager.addMessageEvent(
-        'e6',
-        ChatMessageEvent(
-          onSuccess: (localId, serverMsg) {
-            if (!successCompleter.isCompleted) successCompleter.complete(serverMsg);
-          },
+      final out = await kit.run(Ops.messageSend, MessageSendInput(message: msg));
+      expect(out.message.status, MessageStatus.sent);
+      expect(out.message.messageId, isNot(equals(out.message.localId)));
+
+      // 验证数据层窗口唯一出现一次
+      final inWindow = kit.dataLayer.messages
+          .where((m) => m.text == text && m.ext['runTag'] == tag)
+          .toList();
+      expect(inWindow.length, 1);
+
+      // 验证 peer-bot 收件箱收到该消息
+      await Future.delayed(const Duration(seconds: 2));
+      final inbox = await _botInbox(since: sendTs);
+      final received = inbox
+          .where(
+            (m) => m['text'] == text && (m['ext'] as Map?)?['runTag'] == tag,
+          )
+          .toList();
+      expect(received.length, greaterThanOrEqualTo(1));
+    });
+
+    // ---- E5 在线接收 ----
+    testWidgets('E5 在线接收消息并幂等写入数据层', (tester) async {
+      final kit = EmKit.instance;
+      kit.dataLayer.activateMessageWindow(_botUser, ConversationType.single);
+
+      final tag = _alphaTag();
+      final msgText = 'emkit online receive $tag';
+      final receivedCompleter = Completer<Message>();
+      final sub = kit.dataLayer.messageStream.listen((msgs) {
+        for (final m in msgs) {
+          if (m.text == msgText && !receivedCompleter.isCompleted) {
+            receivedCompleter.complete(m);
+          }
+        }
+      });
+
+      await _botSend(msgText);
+      await receivedCompleter.future.timeout(const Duration(seconds: 20));
+      await sub.cancel();
+
+      final matched =
+          kit.dataLayer.messages.where((m) => m.text == msgText).toList();
+      expect(matched.length, 1);
+    });
+
+    // ---- E6 拦截 message.send 写回 ext ----
+    testWidgets('E6 intercept(Ops.messageSend) 写入 ext.emkitTrace', (tester) async {
+      final kit = EmKit.instance;
+      final traceTag = _alphaTag(10);
+      final sendTs = DateTime.now().millisecondsSinceEpoch;
+      final text = 'intercepted text $traceTag';
+
+      kit.intercept(Ops.messageSend, (input, next) async {
+        final m = input.message;
+        final updated = Message(
+          messageId: m.messageId,
+          localId: m.localId,
+          conversationId: m.conversationId,
+          conversationType: m.conversationType,
+          from: m.from,
+          to: m.to,
+          type: m.type,
+          text: m.text,
+          attachment: m.attachment,
+          location: m.location,
+          card: m.card,
+          timestamp: m.timestamp,
+          localTimestamp: m.localTimestamp,
+          status: m.status,
+          direction: m.direction,
+          ext: {...m.ext, 'emkitTrace': traceTag},
+        );
+        return next(MessageSendInput(message: updated));
+      });
+
+      final out = await kit.run(
+        Ops.messageSend,
+        MessageSendInput(
+          message: _buildMsg(
+            to: _botUser,
+            convType: ConversationType.single,
+            type: MessageType.text,
+            text: text,
+          ),
         ),
       );
 
-      await ChatClient.getInstance.chatManager.sendMessage(sdkMsg);
-      await successCompleter.future.timeout(const Duration(seconds: 10));
-      ChatClient.getInstance.chatManager.removeMessageEvent('e6');
+      expect(out.message.ext['emkitTrace'], traceTag);
 
-      // 验证 ext 保留（SDK 把 attributes 写入消息并返回到 bot）
-      expect(sdkMsg.attributes?['emkitTrace'], traceValue);
-
-      // bot 收到的消息带 ext.emkitTrace（严格检查：traceValue 唯一标识本次运行）
-      await Future.delayed(const Duration(seconds: 3));
+      await Future.delayed(const Duration(seconds: 2));
       final inbox = await _botInbox(since: sendTs);
-      final intercepted = inbox.where((m) =>
-          m['text'] == 'intercepted msg' &&
-          (m['ext'] as Map?)?['emkitTrace'] == traceValue).toList();
-      expect(intercepted.length, greaterThanOrEqualTo(1),
-          reason: 'bot 收到的消息应带 emkitTrace');
-
-      // 数据层：从 SDK 加载，验证消息带 ext
-      final conv = await ChatClient.getInstance.chatManager.getConversation(
-        _botUser,
-        type: ChatConversationType.Chat,
-      );
-      final msgs = await conv!.loadMessages(loadCount: 50);
-      final withTrace = msgs.where((m) =>
-          m.body is ChatTextMessageBody &&
-          (m.body as ChatTextMessageBody).content == 'intercepted msg' &&
-          m.attributes?['emkitTrace'] == traceValue).toList();
-      expect(withTrace.length, greaterThanOrEqualTo(1),
-          reason: '数据层消息应保留 ext.emkitTrace');
+      final hit = inbox
+          .where(
+            (m) =>
+                m['text'] == text &&
+                (m['ext'] as Map?)?['emkitTrace'] == traceTag,
+          )
+          .toList();
+      expect(hit.length, greaterThanOrEqualTo(1));
     });
 
-    // ---- E7 重连对账：断线期间 bot 发 2 条，恢复后出现一次 ----
-    testWidgets('E7 重连对账', (tester) async {
-      // logout 模拟断线
-      await ChatClient.getInstance.logout();
+    // ---- E7 重连对账 ----
+    testWidgets('E7 断线重连对账不丢不重', (tester) async {
+      final kit = EmKit.instance;
+      await kit.logout();
       await Future.delayed(const Duration(seconds: 1));
 
-      final msg1 = 'emk ${Random().nextInt(99999)} alpha';
-      final msg2 = 'emk ${Random().nextInt(99999)} bravo';
+      final msg1 = 'reconcile alpha ${_alphaTag()}';
+      final msg2 = 'reconcile bravo ${_alphaTag()}';
       await _botSend(msg1);
       await _botSend(msg2);
-
       await Future.delayed(const Duration(seconds: 1));
 
-      // 重新登录
-      final resp = await _post(
-        '$_serverDemo/api/login',
-        {'username': _deviceUser, 'password': _password},
-      );
-      final freshToken2 = resp['token'] as String;
+      final connected = Completer<void>();
+      final cancel = kit.events.on(EventNames.connectionChanged, (e) {
+        final p = e.payload as ConnectionChangedPayload;
+        if (p.state == ConnectionState.connected && !connected.isCompleted) {
+          connected.complete();
+        }
+      });
 
-      final connCompleter2 = Completer<void>();
-      final syncCompleter2 = Completer<void>();
-      ChatClient.getInstance.addConnectionEventHandler(
-        'e7',
-        ConnectionEventHandler(
-          onConnected: () {
-            if (!connCompleter2.isCompleted) connCompleter2.complete();
-          },
-          onOfflineMessageSyncFinish: () {
-            if (!syncCompleter2.isCompleted) syncCompleter2.complete();
-          },
+      await kit.login(_deviceUser);
+      await connected.future.timeout(const Duration(seconds: 15));
+      cancel();
+
+      kit.dataLayer.activateMessageWindow(_botUser, ConversationType.single);
+      List<Message> loaded = const [];
+      for (int i = 0; i < 15; i++) {
+        final h = await kit.run(
+          Ops.messageLoadHistory,
+          const MessageLoadHistoryInput(
+            conversationId: _botUser,
+            type: ConversationType.single,
+            limit: 50,
+          ),
+        );
+        loaded = h.items;
+        if (loaded.any((m) => m.text == msg1) &&
+            loaded.any((m) => m.text == msg2)) {
+          break;
+        }
+        await Future.delayed(const Duration(seconds: 1));
+      }
+
+      expect(loaded.where((m) => m.text == msg1).length, 1);
+      expect(loaded.where((m) => m.text == msg2).length, 1);
+    });
+
+    // ---- E8 发送真实图片消息 ----
+    testWidgets('E8 发送真实图片附件消息', (tester) async {
+      final kit = EmKit.instance;
+      // 将打包的 assets/image.jpg 写入模拟器临时目录
+      final byteData = await rootBundle.load('assets/image.jpg');
+      final imgFile = File('${Directory.systemTemp.path}/e2e_image.jpg');
+      await imgFile.writeAsBytes(
+        byteData.buffer.asUint8List(
+          byteData.offsetInBytes,
+          byteData.lengthInBytes,
         ),
       );
-      await ChatClient.getInstance.loginWithToken(_deviceUser, freshToken2);
-      await connCompleter2.future.timeout(const Duration(seconds: 15));
-      // 等待离线消息拉取完成，最多 20s 后降级为固定延迟
-      try {
-        await syncCompleter2.future.timeout(const Duration(seconds: 20));
-      } on TimeoutException {
-        await Future.delayed(const Duration(seconds: 3));
-      }
-      ChatClient.getInstance.removeConnectionEventHandler('e7');
-      // 额外缓冲：等待本地 DB 写入完成
-      await Future.delayed(const Duration(seconds: 1));
+      expect(imgFile.existsSync(), isTrue);
 
-      // 加载消息窗口，验证 2 条各出现一次
-      final conv = await ChatClient.getInstance.chatManager.getConversation(
-        _botUser,
-        type: ChatConversationType.Chat,
+      final imgMsg = _buildMsg(
+        to: _botUser,
+        convType: ConversationType.single,
+        type: MessageType.image,
+        attachment: Attachment(
+          localPath: imgFile.path,
+          fileName: 'e2e_image.jpg',
+          sizeBytes: imgFile.lengthSync(),
+        ),
       );
-      final msgs = await conv!.loadMessages(loadCount: 50);
 
-      final m1List = msgs
-          .where((m) =>
-              m.body is ChatTextMessageBody &&
-              (m.body as ChatTextMessageBody).content == msg1)
-          .toList();
-      final m2List = msgs
-          .where((m) =>
-              m.body is ChatTextMessageBody &&
-              (m.body as ChatTextMessageBody).content == msg2)
-          .toList();
+      final out = await kit.run(Ops.messageSend, MessageSendInput(message: imgMsg));
+      expect(out.message.type, MessageType.image);
+      expect(out.message.status, MessageStatus.sent);
+      expect(out.message.messageId, isNot(equals(out.message.localId)));
+      expect(out.message.attachment?.remoteUrl, isNotEmpty);
+    });
 
-      expect(m1List.length, 1, reason: '重连后消息1应只出现一次，不重复也不丢失');
-      expect(m2List.length, 1, reason: '重连后消息2应只出现一次，不重复也不丢失');
+    // ---- E9 发送真实位置消息 ----
+    testWidgets('E9 发送真实位置消息（GCJ-02）', (tester) async {
+      final kit = EmKit.instance;
+      final locMsg = _buildMsg(
+        to: _botUser,
+        convType: ConversationType.single,
+        type: MessageType.location,
+        location: const Location(
+          latitude: 39.908823,
+          longitude: 116.397470,
+          name: 'Easemob HQ',
+          address: 'Beijing Haidian',
+        ),
+      );
 
-      // 最终 logout
-      await ChatClient.getInstance.logout();
+      final out = await kit.run(Ops.messageSend, MessageSendInput(message: locMsg));
+      expect(out.message.type, MessageType.location);
+      expect(out.message.status, MessageStatus.sent);
+      expect(out.message.location?.latitude, closeTo(39.908823, 0.001));
+      expect(out.message.ext['coordType'], 'gcj02');
+    });
+
+    // ---- E10 发送真实名片消息 ----
+    testWidgets('E10 发送真实名片消息（userCard）', (tester) async {
+      final kit = EmKit.instance;
+      final cardMsg = _buildMsg(
+        to: _botUser,
+        convType: ConversationType.single,
+        type: MessageType.userCard,
+        card: const UserCard(
+          userId: _deviceUser,
+          nickname: 'Flutter Tester',
+        ),
+      );
+
+      final out = await kit.run(Ops.messageSend, MessageSendInput(message: cardMsg));
+      expect(out.message.type, MessageType.userCard);
+      expect(out.message.status, MessageStatus.sent);
+      expect(out.message.card?.userId, _deviceUser);
+      expect(out.message.card?.nickname, 'Flutter Tester');
+    });
+
+    // ---- E11 消息撤回与消息删除 ----
+    testWidgets('E11 消息撤回（message.recall）与删除（message.delete）', (tester) async {
+      final kit = EmKit.instance;
+      kit.dataLayer.activateMessageWindow(_botUser, ConversationType.single);
+
+      // 1. 发送一条消息并立即撤回
+      final recallTarget = await kit.run(
+        Ops.messageSend,
+        MessageSendInput(
+          message: _buildMsg(
+            to: _botUser,
+            convType: ConversationType.single,
+            type: MessageType.text,
+            text: 'message to recall ${_alphaTag()}',
+          ),
+        ),
+      );
+      await kit.run(
+        Ops.messageRecall,
+        MessageRecallInput(messageId: recallTarget.message.messageId),
+      );
+      expect(
+        kit.dataLayer.findMessage(recallTarget.message.messageId),
+        isNull,
+      );
+
+      // 2. 发送一条消息并删除
+      final deleteTarget = await kit.run(
+        Ops.messageSend,
+        MessageSendInput(
+          message: _buildMsg(
+            to: _botUser,
+            convType: ConversationType.single,
+            type: MessageType.text,
+            text: 'message to delete ${_alphaTag()}',
+          ),
+        ),
+      );
+      await kit.run(
+        Ops.messageDelete,
+        MessageDeleteInput(messageId: deleteTarget.message.messageId),
+      );
+      expect(
+        kit.dataLayer.findMessage(deleteTarget.message.messageId),
+        isNull,
+      );
+    });
+
+    // ---- E12 会话置顶与取消置顶 ----
+    testWidgets('E12 会话置顶与取消置顶（conversation.setPinned）', (tester) async {
+      final kit = EmKit.instance;
+
+      await kit.run(
+        Ops.conversationSetPinned,
+        const ConversationSetPinnedInput(
+          conversationId: _botUser,
+          type: ConversationType.single,
+          pinned: true,
+        ),
+      );
+      final pinnedList = await kit.run(
+        Ops.conversationLoadList,
+        const ConversationLoadListInput(),
+      );
+      final pinnedConv =
+          pinnedList.items.firstWhere((c) => c.conversationId == _botUser);
+      expect(pinnedConv.isPinned, isTrue);
+
+      await kit.run(
+        Ops.conversationSetPinned,
+        const ConversationSetPinnedInput(
+          conversationId: _botUser,
+          type: ConversationType.single,
+          pinned: false,
+        ),
+      );
+      final unpinnedList = await kit.run(
+        Ops.conversationLoadList,
+        const ConversationLoadListInput(),
+      );
+      final unpinnedConv =
+          unpinnedList.items.firstWhere((c) => c.conversationId == _botUser);
+      expect(unpinnedConv.isPinned, isFalse);
+    });
+
+    // ---- E13 好友申请与联系人列表 ----
+    testWidgets('E13 发起好友申请与拉取联系人列表', (tester) async {
+      final kit = EmKit.instance;
+      await kit.run(
+        Ops.contactSendRequest,
+        const ContactSendRequestInput(
+          userId: _botUser,
+          reason: 'hello friend from flutter',
+        ),
+      );
+
+      final contactsOut = await kit.run<void, ContactLoadListOutput>(
+        Ops.contactLoadList,
+        null,
+      );
+      expect(contactsOut.items, isA<List<User>>());
+    });
+
+    // ---- E14 建群、拉群信息/成员、发群消息与解散清理 ----
+    testWidgets('E14 建群、查群成员、发送群消息与解散群聊', (tester) async {
+      final kit = EmKit.instance;
+      final groupName = 'Flutter E2E ${_alphaTag(5)}';
+
+      // 1. 建群并邀请 emkit_bot
+      final created = await kit.run(
+        Ops.groupCreate,
+        GroupCreateInput(
+          name: groupName,
+          description: 'phase one flutter test group',
+          memberIds: const [_botUser],
+          allowMemberInvite: true,
+        ),
+      );
+      final groupId = created.groupId;
+      expect(groupId, isNotEmpty);
+
+      try {
+        // 2. 获取群详情与群成员
+        final infoOut = await kit.run(
+          Ops.groupFetchInfo,
+          GroupFetchInfoInput(groupId: groupId),
+        );
+        expect(infoOut.group.groupId, groupId);
+        expect(infoOut.group.name, groupName);
+
+        final membersOut = await kit.run(
+          Ops.groupLoadMembers,
+          GroupLoadMembersInput(groupId: groupId),
+        );
+        expect(membersOut.items.any((m) => m.userId == _deviceUser), isTrue);
+
+        // 3. 发送群文本消息
+        kit.dataLayer.activateMessageWindow(groupId, ConversationType.group);
+        final groupText = 'hello group from flutter ${_alphaTag()}';
+        final sent = await kit.run(
+          Ops.messageSend,
+          MessageSendInput(
+            message: _buildMsg(
+              to: groupId,
+              convType: ConversationType.group,
+              type: MessageType.text,
+              text: groupText,
+            ),
+          ),
+        );
+        expect(sent.message.status, MessageStatus.sent);
+        expect(sent.message.conversationType, ConversationType.group);
+        expect(sent.message.conversationId, groupId);
+      } finally {
+        // 4. 解散测试群，保持测试环境干净
+        await kit.run(Ops.groupDestroy, GroupDestroyInput(groupId: groupId));
+        await kit.logout();
+      }
     });
   });
 }
