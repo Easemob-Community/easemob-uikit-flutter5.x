@@ -1,39 +1,55 @@
-<!--
-This README describes the package. If you publish this package to pub.dev,
-this README's contents appear on the landing page for your package.
+# `emkit` — 环信 UIKit 5.x Flutter Package
 
-For information about how to write a good package README, see the guide for
-[writing package pages](https://dart.dev/tools/pub/writing-package-pages).
+`emkit` 是基于环信官方 Flutter 5.x SDK（`im_flutter_sdk ^5.1.0`）从头自研的即时通讯 UI 组件库（当前版本 `0.2.4`），提供开箱即用的会话列表、单聊、群聊、通讯录（纯 Dart 零依赖 3834 汉字 A–Z 侧滑索引）、好友申请及微信风七类富媒体消息气泡（支持上传/下载双进度）。
 
-For general information about developing packages, see the Dart guide for
-[creating packages](https://dart.dev/guides/libraries/create-packages)
-and the Flutter guide for
-[developing packages and plugins](https://flutter.dev/to/develop-packages).
--->
+> 完整的界面实拍展示、环境要求、事件监听、常见问题与深度自定义文档，请参阅：
+> - 仓库主文档：[../README.md](../README.md)
+> - 自定义与插件开发指南：[../docs/customization.md](../docs/customization.md)
+> - 版本变更日志：[./CHANGELOG.md](./CHANGELOG.md)
 
-TODO: Put a short description of the package here that helps potential users
-know whether this package might be useful for them.
+## 安装方式
 
-## Features
+本包不发布到 pub.dev，请通过 Git URL 或本地路径在宿主 `pubspec.yaml` 中集成：
 
-TODO: List what your package can do. Maybe include images, gifs, or videos.
-
-## Getting started
-
-TODO: List prerequisites and provide or point to information on how to
-start using the package.
-
-## Usage
-
-TODO: Include short and useful examples for package users. Add longer examples
-to `/example` folder.
-
-```dart
-const like = 'sample';
+```yaml
+dependencies:
+  im_flutter_sdk: ^5.1.0
+  emkit:
+    git:
+      url: https://github.com/Easemob-Community/easemob-uikit-flutter5.x.git
+      path: emkit
+      ref: 0.2.4
 ```
 
-## Additional information
+## 最小接入示例
 
-TODO: Tell users more about the package: where to find more information, how to
-contribute to the package, how to file issues, what response they can expect
-from the package authors, and more.
+```dart
+import 'package:emkit/emkit.dart';
+import 'package:flutter/material.dart' hide ConnectionState;
+import 'package:im_flutter_sdk/im_flutter_sdk.dart' as em;
+
+final appNavigatorKey = GlobalKey<NavigatorState>();
+
+Future<void> initEmKit() async {
+  await em.ChatClient.getInstance.init(
+    em.ChatOptions.withAppKey(
+      'your_org#your_app',
+      dataSyncType: em.ChatDataSyncType.conversations |
+          em.ChatDataSyncType.contacts |
+          em.ChatDataSyncType.joinedGroups,
+    ),
+  );
+  await em.ChatClient.getInstance.startCallback();
+
+  EmKit.instance.setup(
+    em.ChatClient.getInstance,
+    EmKitConfig(
+      tokenProvider: (userId) => fetchToken(userId),
+      userProvider: (userIds) => fetchUsers(userIds),
+      navAdapter: FlutterNavAdapter(navigatorKey: appNavigatorKey),
+    ),
+  );
+}
+```
+
+更多五档 UI 定制、消息中间件、Op 拦截覆盖、流程编排与 `EmKitPlugin` 插件开发，请查看 [../docs/customization.md](../docs/customization.md)。

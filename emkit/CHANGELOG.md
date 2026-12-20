@@ -14,6 +14,9 @@
      - 列表右侧叠加竖排 `A–Z #` 字母索引栏，通过 `GestureDetector` 支持点击与 `onVerticalDragStart / onVerticalDragUpdate / onVerticalDragEnd` 连续滑动快速定位 `ScrollController` 到对应分组，当前命中字母以翡翠绿 `#0E8A78` 圆底白字高亮，并与列表滚动联动。
      - 按住/滑动索引条时，屏幕中央弹出半透明圆形大号字母提示气泡，松手自动消失。
   3. **测试验证**：新增 `test/contact_index_test.dart` 覆盖中文/英文/数字 `#` 排序分组单元测试及 `EmContactListPage` 侧滑索引与中央气泡 Widget 测试，`flutter analyze` 0 issues，`flutter test` 38/38 全通过。
+  4. **补全中文开发者文档（`README.md`、`emkit/README.md`、`docs/customization.md`）**：
+     - 编写完全自包含的仓库中文主文档 `README.md` 与精简同步 `emkit/README.md`，补充 9 张真机/模拟器界面实拍展示、分层边界、一期能力清单、Git/本地安装方式、5 分钟快速上手（含 `ChatOptions.withAppKey` 的 `dataSyncType` 同步提示）、导航嵌入、事件监听与排障指南。
+     - 新增深度自定义与插件开发指南 `docs/customization.md`，系统覆盖五档 UI 定制、四档 Op 行为介入、位置静态地图卡片收发双方向中间件与渲染器端到端完整 Dart 案例、意图改绑、流程编排、`presentForResult`、`dataLayer.upsertUsers` 以及 `EmKitPlugin` 插件开发与冲突治理。
 
 ## 0.2.3 - 2026-12-20
 
