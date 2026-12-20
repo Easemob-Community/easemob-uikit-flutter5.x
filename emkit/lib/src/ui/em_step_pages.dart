@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' hide ConnectionState;
 
 import '../generated/catalog.dart';
+import 'em_theme.dart';
 
 /// 成员多选步骤页（PageIds.memberSelect）。
 /// 与上下文无关：接收候选人列表与数量约束，确认后通过 Navigator.pop 返回 `List<String>`。
@@ -47,6 +48,7 @@ class _EmMemberSelectPageState extends State<EmMemberSelectPage> {
   Widget build(BuildContext context) {
     final canSubmit = _selected.length >= widget.minCount;
     return Scaffold(
+      backgroundColor: EmColors.background,
       appBar: AppBar(
         title: Text('${widget.title} (${_selected.length})'),
         actions: [
@@ -60,19 +62,25 @@ class _EmMemberSelectPageState extends State<EmMemberSelectPage> {
         ],
       ),
       body: widget.candidates.isEmpty
-          ? const Center(child: Text('暂无可选成员'))
-          : ListView.builder(
-              itemCount: widget.candidates.length,
-              itemBuilder: (context, index) {
-                final user = widget.candidates[index];
-                final checked = _selected.contains(user.userId);
-                return CheckboxListTile(
-                  value: checked,
-                  onChanged: (_) => _toggle(user.userId),
-                  title: Text(user.nickname ?? user.userId),
-                  subtitle: user.nickname != null ? Text(user.userId) : null,
-                );
-              },
+          ? const Center(
+              child: Text('暂无可选成员', style: TextStyle(color: EmColors.muted)),
+            )
+          : Container(
+              color: EmColors.surface,
+              child: ListView.builder(
+                itemCount: widget.candidates.length,
+                itemBuilder: (context, index) {
+                  final user = widget.candidates[index];
+                  final checked = _selected.contains(user.userId);
+                  return CheckboxListTile(
+                    value: checked,
+                    activeColor: EmColors.brand,
+                    onChanged: (_) => _toggle(user.userId),
+                    title: Text(user.nickname ?? user.userId),
+                    subtitle: user.nickname != null ? Text(user.userId) : null,
+                  );
+                },
+              ),
             ),
     );
   }
@@ -172,11 +180,11 @@ class _EmLocationExamplePageState extends State<EmLocationExamplePage> {
           return ListTile(
             leading: Icon(
               Icons.location_on,
-              color: selected ? Colors.redAccent : Colors.grey,
+              color: selected ? EmColors.brand : EmColors.muted,
             ),
             title: Text(loc.name ?? '位置'),
             subtitle: Text(loc.address ?? ''),
-            trailing: selected ? const Icon(Icons.check, color: Colors.blue) : null,
+            trailing: selected ? const Icon(Icons.check, color: EmColors.brand) : null,
             onTap: () => setState(() => _selectedIdx = index),
           );
         },

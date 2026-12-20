@@ -80,7 +80,7 @@ class EmKitConfig {
     this.enableBuiltinPlugins = true,
     this.messageLongPressStyle = EmLongPressPresenterStyle.bottomSheet,
     this.conversationTriggerStyle = EmConversationTriggerStyle.both,
-    this.primaryColor = const Color(0xFF0066FF),
+    this.primaryColor = const Color(0xFF0E8A78),
     this.composerPlusColumns = 4,
     this.composerPlusRows = 2,
   });

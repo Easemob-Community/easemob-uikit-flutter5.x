@@ -7,6 +7,7 @@ import '../core/em_plugin.dart';
 import '../generated/catalog.dart';
 import '../nav_adapter.dart';
 import '../ui/em_step_pages.dart';
+import '../ui/em_theme.dart';
 
 /// 构建一期默认加载的全部内置插件列表。
 /// 第三方插件可通过 `replaces` 或直接替换内置插件的能力而不会触发冲突错误。
@@ -37,27 +38,14 @@ class BuiltinDialogPlugin extends EmKitPlugin {
       if (adapter is FlutterNavAdapter &&
           adapter.navigatorKey.currentContext != null) {
         final ctx = adapter.navigatorKey.currentContext!;
-        final confirmed = await showDialog<bool>(
-          context: ctx,
-          builder: (dialogCtx) => AlertDialog(
-            title: Text(input.title),
-            content: input.message != null ? Text(input.message!) : null,
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogCtx).pop(false),
-                child: const Text('取消'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(dialogCtx).pop(true),
-                style: input.destructive
-                    ? TextButton.styleFrom(foregroundColor: Colors.red)
-                    : null,
-                child: Text(input.confirmText ?? '确定'),
-              ),
-            ],
-          ),
+        final confirmed = await showEmConfirmDialog(
+          ctx,
+          title: input.title,
+          message: input.message ?? '',
+          confirmText: input.confirmText ?? '确定',
+          destructive: input.destructive,
         );
-        return DialogConfirmOutput(confirmed: confirmed ?? false);
+        return DialogConfirmOutput(confirmed: confirmed);
       }
       // 无 UI 上下文时默认返回确认（便于纯逻辑单元测试，宿主可通过 override 自定义）
       return const DialogConfirmOutput(confirmed: true);

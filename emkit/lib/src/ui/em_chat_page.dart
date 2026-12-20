@@ -9,9 +9,11 @@ import '../generated/catalog.dart';
 import 'em_composer_plus_grid.dart';
 import 'em_contact_pages.dart';
 import 'em_group_pages.dart';
+import 'em_theme.dart';
 
 /// 聊天页（PageIds.chat），支持单聊与群聊。
-/// 内置全部一期消息气泡渲染、插槽扩展点、长按菜单（一期 + 后续期入口）、加号分页网格。
+/// 完整对齐设计稿：键盘避让、点击空白收起键盘、左右圆角头像与翡翠绿/白底微直角气泡、
+/// 长按消息菜单（复制/撤回/删除/翻译占位等）、底部语音/输入框/表情/+或发送按钮、4×2 白底图标卡片加号面板。
 class EmChatPage extends StatefulWidget {
   final String conversationId;
   final ConversationType conversationType;
@@ -31,20 +33,50 @@ class EmChatPage extends StatefulWidget {
 class _EmChatPageState extends State<EmChatPage> {
   final EmKit _kit = EmKit.instance;
   final TextEditingController _inputController = TextEditingController();
+  final FocusNode _inputFocusNode = FocusNode();
   final ScrollController _scrollController = ScrollController();
 
-  // 是否展开底部加号分页网格
+  // 是否展开底部 4×2 加号面板
   bool _plusPanelOpen = false;
+  // 是否展开底部快捷表情面板
+  bool _emojiPanelOpen = false;
+  // 是否处于按住说话语音输入模式
+  bool _voiceMode = false;
+  // 标记输入框当前是否有非空文字（用于控制右侧显示「发送」或「+」）
+  bool _hasInputText = false;
+
+  static const List<String> _quickEmojis = [
+    '😀', '😂', '🥰', '😎', '🤔', '👍', '👏', '🎉',
+    '❤️', '🔥', '🙏', '🤝', '😅', '😭', '😮', '👌',
+  ];
 
   @override
   void initState() {
     super.initState();
+    _inputController.addListener(_onInputChanged);
+    _inputFocusNode.addListener(_onFocusChanged);
     // 激活当前会话的消息窗口并加载历史消息 + 清除未读数
     _kit.dataLayer.activateMessageWindow(
       widget.conversationId,
       widget.conversationType,
     );
     unawaited(_initChat());
+  }
+
+  void _onInputChanged() {
+    final hasText = _inputController.text.trim().isNotEmpty;
+    if (hasText != _hasInputText) {
+      setState(() => _hasInputText = hasText);
+    }
+  }
+
+  void _onFocusChanged() {
+    if (_inputFocusNode.hasFocus && (_plusPanelOpen || _emojiPanelOpen)) {
+      setState(() {
+        _plusPanelOpen = false;
+        _emojiPanelOpen = false;
+      });
+    }
   }
 
   Future<void> _initChat() async {
@@ -63,12 +95,40 @@ class _EmChatPageState extends State<EmChatPage> {
         type: widget.conversationType,
       ),
     );
+    _scrollToBottom();
+  }
+
+  /// 滚动消息列表到底部
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  /// 收起键盘以及底部的加号/表情面板
+  void _dismissKeyboardAndPanels() {
+    FocusScope.of(context).unfocus();
+    if (_plusPanelOpen || _emojiPanelOpen) {
+      setState(() {
+        _plusPanelOpen = false;
+        _emojiPanelOpen = false;
+      });
+    }
   }
 
   @override
   void dispose() {
     _kit.dataLayer.closeMessageWindow();
+    _inputController.removeListener(_onInputChanged);
+    _inputFocusNode.removeListener(_onFocusChanged);
     _inputController.dispose();
+    _inputFocusNode.dispose();
     _scrollController.dispose();
     super.dispose();
   }
@@ -96,9 +156,10 @@ class _EmChatPageState extends State<EmChatPage> {
       ext: const {},
     );
     await _kit.run(Ops.messageSend, MessageSendInput(message: msg));
+    _scrollToBottom();
   }
 
-  /// 构建加号面板默认动作（保留一期与后续期全部 9 个入口）
+  /// 构建加号面板默认动作（4×2 网格，保留一期与后续期全部 9 个入口）
   List<EmAction> _buildPlusActions(BuildContext context) {
     EmAction item(String id, String label, IconData icon) {
       return EmAction(
@@ -140,7 +201,7 @@ class _EmChatPageState extends State<EmChatPage> {
     );
   }
 
-  /// 构建消息长按默认菜单（一期支持复制/撤回/删除，后续期保留入口并派发 feature.unavailable）
+  /// 构建消息长按默认菜单（复制/撤回/删除/翻译占位等）
   List<EmAction> _buildMessageLongPressActions(
     BuildContext context,
     Message msg,
@@ -151,10 +212,10 @@ class _EmChatPageState extends State<EmChatPage> {
         EmAction(
           id: MessageLongPressActions.copy,
           label: '复制',
-          icon: Icons.copy,
+          icon: Icons.copy_outlined,
           perform: () async {
             await Clipboard.setData(ClipboardData(text: msg.text!));
-            _kit.emitFeedback('info', 'message.copied');
+            _kit.emitFeedback('info', '已复制到剪贴板');
           },
         ),
       if (isSelf)
@@ -163,6 +224,20 @@ class _EmChatPageState extends State<EmChatPage> {
           label: '撤回',
           icon: Icons.undo,
           perform: () async {
+            if (_kit.navAdapter == null) {
+              final ok = await showEmConfirmDialog(
+                context,
+                title: '撤回消息',
+                message: '确定撤回这条消息吗？',
+                confirmText: '撤回',
+              );
+              if (!ok) return;
+              await _kit.run(
+                Ops.messageRecall,
+                MessageRecallInput(messageId: msg.messageId),
+              );
+              return;
+            }
             await _kit.runFlow(
               FlowNames.messageRecallFlow,
               MessageRecallFlowData(messageId: msg.messageId),
@@ -181,7 +256,14 @@ class _EmChatPageState extends State<EmChatPage> {
           );
         },
       ),
-      // 后续期入口：点击派发 feature.unavailable 事件交由宿主提示
+      // 后续期入口：翻译/转发/表情回应/置顶/编辑/举报
+      EmAction(
+        id: MessageLongPressActions.translate,
+        label: '翻译',
+        icon: Icons.translate,
+        perform: () async =>
+            _kit.emitFeatureUnavailable(FeatureIds.messageTranslate),
+      ),
       EmAction(
         id: MessageLongPressActions.forward,
         label: '转发',
@@ -195,13 +277,6 @@ class _EmChatPageState extends State<EmChatPage> {
         icon: Icons.emoji_emotions_outlined,
         perform: () async =>
             _kit.emitFeatureUnavailable(FeatureIds.messageReaction),
-      ),
-      EmAction(
-        id: MessageLongPressActions.translate,
-        label: '翻译',
-        icon: Icons.translate,
-        perform: () async =>
-            _kit.emitFeatureUnavailable(FeatureIds.messageTranslate),
       ),
       EmAction(
         id: MessageLongPressActions.pin,
@@ -233,7 +308,7 @@ class _EmChatPageState extends State<EmChatPage> {
     );
   }
 
-  /// 展示消息长按菜单（支持底部面板与气泡菜单两种内置呈现样式）
+  /// 长按消息弹出底部操作菜单
   void _showMessageMenu(BuildContext context, Message msg) {
     final actions = _buildMessageLongPressActions(context, msg);
     if (actions.isEmpty) return;
@@ -241,32 +316,54 @@ class _EmChatPageState extends State<EmChatPage> {
     showModalBottomSheet<void>(
       context: context,
       builder: (sheetCtx) => SafeArea(
-        child: Wrap(
-          children: actions
-              .map(
-                (action) => ListTile(
-                  key: Key('em_msg_action_${action.id}'),
-                  leading: action.icon != null
-                      ? Icon(
-                          action.icon,
-                          color: action.style == EmActionStyle.destructive
-                              ? Colors.red
-                              : null,
-                        )
-                      : null,
-                  title: Text(
-                    action.label,
-                    style: action.style == EmActionStyle.destructive
-                        ? const TextStyle(color: Colors.red)
-                        : null,
-                  ),
-                  onTap: () {
-                    Navigator.of(sheetCtx).pop();
-                    unawaited(action.perform());
-                  },
-                ),
-              )
-              .toList(),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 8),
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: EmColors.line,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: actions
+                    .map(
+                      (action) => ListTile(
+                        key: Key('em_msg_action_${action.id}'),
+                        leading: action.icon != null
+                            ? Icon(
+                                action.icon,
+                                color: action.style == EmActionStyle.destructive
+                                    ? EmColors.badge
+                                    : EmColors.ink,
+                              )
+                            : null,
+                        title: Text(
+                          action.label,
+                          style: TextStyle(
+                            color: action.style == EmActionStyle.destructive
+                                ? EmColors.badge
+                                : EmColors.ink,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        onTap: () {
+                          Navigator.of(sheetCtx).pop();
+                          unawaited(action.perform());
+                        },
+                      ),
+                    )
+                    .toList(),
+              ),
+            ),
+            const SizedBox(height: 6),
+          ],
         ),
       ),
     );
@@ -283,8 +380,9 @@ class _EmChatPageState extends State<EmChatPage> {
     return Text(
       msg.text ?? '[${msg.type.value}]',
       style: TextStyle(
-        color: isSelf ? Colors.white : Colors.black87,
+        color: isSelf ? Colors.white : EmColors.ink,
         fontSize: 15,
+        height: 1.4,
       ),
     );
   }
@@ -299,14 +397,17 @@ class _EmChatPageState extends State<EmChatPage> {
           child: SizedBox(
             width: 14,
             height: 14,
-            child: CircularProgressIndicator(strokeWidth: 2),
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: EmColors.brand,
+            ),
           ),
         );
       case MessageStatus.failed:
         return IconButton(
-          padding: EdgeInsets.zero,
+          padding: const EdgeInsets.only(right: 4),
           constraints: const BoxConstraints(),
-          icon: const Icon(Icons.error, color: Colors.red, size: 18),
+          icon: const Icon(Icons.error, color: EmColors.badge, size: 18),
           onPressed: () {
             unawaited(
               _kit.run(
@@ -338,11 +439,53 @@ class _EmChatPageState extends State<EmChatPage> {
     }
   }
 
+  /// 构建快捷表情选择面板
+  Widget _buildEmojiPanel() {
+    return Container(
+      key: const Key('em_composer_emoji_panel'),
+      height: 150,
+      decoration: const BoxDecoration(
+        color: EmColors.background,
+        border: Border(top: BorderSide(color: EmColors.line, width: 0.8)),
+      ),
+      child: GridView.builder(
+        padding: const EdgeInsets.all(14),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 8,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+        ),
+        itemCount: _quickEmojis.length,
+        itemBuilder: (context, index) {
+          final emoji = _quickEmojis[index];
+          return InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () {
+              final text = _inputController.text;
+              _inputController.value = TextEditingValue(
+                text: '$text$emoji',
+                selection: TextSelection.collapsed(
+                  offset: text.length + emoji.length,
+                ),
+              );
+            },
+            child: Center(
+              child: Text(emoji, style: const TextStyle(fontSize: 24)),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final headerTitle = widget.title ?? widget.conversationId;
+    final primaryColor = _kit.config.primaryColor;
 
     return Scaffold(
+      backgroundColor: EmColors.background,
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: Text(headerTitle),
         actions: [
@@ -368,119 +511,187 @@ class _EmChatPageState extends State<EmChatPage> {
             widget.conversationId,
             const SizedBox.shrink(),
           ),
-          // 消息列表
+          // 消息列表（点击空白处收起键盘与面板）
           Expanded(
-            child: StreamBuilder<List<Message>>(
-              stream: _kit.dataLayer.messageStream,
-              initialData: _kit.dataLayer.messages,
-              builder: (context, snapshot) {
-                final messages = snapshot.data ?? const [];
-                if (messages.isEmpty) {
-                  return const Center(
-                    child: Text('暂无消息，发送一条开始聊天吧', style: TextStyle(color: Colors.grey)),
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _dismissKeyboardAndPanels,
+              child: StreamBuilder<List<Message>>(
+                stream: _kit.dataLayer.messageStream,
+                initialData: _kit.dataLayer.messages,
+                builder: (context, snapshot) {
+                  final messages = snapshot.data ?? const <Message>[];
+                  if (messages.isEmpty) {
+                    return const Center(
+                      child: Text(
+                        '暂无消息，发送一条开始聊天吧',
+                        style: TextStyle(color: EmColors.muted, fontSize: 14),
+                      ),
+                    );
+                  }
+                  return ListView.builder(
+                    controller: _scrollController,
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    itemCount: messages.length,
+                    itemBuilder: (context, index) {
+                      final msg = messages[index];
+                      final isSelf = msg.direction == MessageDirection.send;
+                      final senderUser = _kit.dataLayer.getUser(msg.from);
+                      final senderName =
+                          (senderUser?.nickname != null &&
+                                  senderUser!.nickname!.isNotEmpty)
+                              ? senderUser.nickname!
+                              : msg.from;
+
+                      final isRichCard = msg.type == MessageType.location ||
+                          msg.type == MessageType.userCard ||
+                          msg.type == MessageType.image ||
+                          msg.type == MessageType.file;
+
+                      // 设计稿微直角气泡圆角：己方右上角 4px，对方左上角 4px
+                      final bubbleRadius = isSelf
+                          ? const BorderRadius.only(
+                              topLeft: Radius.circular(14),
+                              topRight: Radius.circular(4),
+                              bottomLeft: Radius.circular(14),
+                              bottomRight: Radius.circular(14),
+                            )
+                          : const BorderRadius.only(
+                              topLeft: Radius.circular(4),
+                              topRight: Radius.circular(14),
+                              bottomLeft: Radius.circular(14),
+                              bottomRight: Radius.circular(14),
+                            );
+
+                      final bubble = GestureDetector(
+                        key: Key('em_msg_${msg.messageId}'),
+                        onLongPress: () => _showMessageMenu(context, msg),
+                        child: Container(
+                          constraints: const BoxConstraints(maxWidth: 260),
+                          padding: isRichCard
+                              ? EdgeInsets.zero
+                              : const EdgeInsets.symmetric(
+                                  horizontal: 13,
+                                  vertical: 10,
+                                ),
+                          decoration: isRichCard
+                              ? null
+                              : BoxDecoration(
+                                  color:
+                                      isSelf ? primaryColor : EmColors.surface,
+                                  borderRadius: bubbleRadius,
+                                  border: isSelf
+                                      ? null
+                                      : Border.all(
+                                          color: EmColors.line,
+                                          width: 0.8,
+                                        ),
+                                ),
+                          child: _buildMessageContent(context, msg),
+                        ),
+                      );
+
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Column(
+                          crossAxisAlignment: isSelf
+                              ? CrossAxisAlignment.end
+                              : CrossAxisAlignment.start,
+                          children: [
+                            _kit.renderSlot<Message>(
+                              SlotIds.messageBubbleTop,
+                              context,
+                              msg,
+                              const SizedBox.shrink(),
+                            ),
+                            Row(
+                              mainAxisAlignment: isSelf
+                                  ? MainAxisAlignment.end
+                                  : MainAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (!isSelf) ...[
+                                  EmAvatar(
+                                    name: senderName,
+                                    seed: msg.from,
+                                    avatarUrl: senderUser?.avatarUrl,
+                                    size: 36,
+                                    borderRadius: 10,
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Flexible(
+                                  child: Column(
+                                    crossAxisAlignment: isSelf
+                                        ? CrossAxisAlignment.end
+                                        : CrossAxisAlignment.start,
+                                    children: [
+                                      if (!isSelf &&
+                                          widget.conversationType ==
+                                              ConversationType.group)
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            left: 2,
+                                            bottom: 3,
+                                          ),
+                                          child: Text(
+                                            senderName,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: EmColors.muted,
+                                            ),
+                                          ),
+                                        ),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.center,
+                                        children: [
+                                          if (isSelf)
+                                            _kit.renderSlot<Message>(
+                                              SlotIds.messageStatus,
+                                              context,
+                                              msg,
+                                              _buildStatusIndicator(msg),
+                                            ),
+                                          Flexible(child: bubble),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (isSelf) ...[
+                                  const SizedBox(width: 8),
+                                  EmAvatar(
+                                    name: senderName.isNotEmpty
+                                        ? senderName
+                                        : '我',
+                                    seed: msg.from.isNotEmpty ? msg.from : 'me',
+                                    avatarUrl: senderUser?.avatarUrl,
+                                    size: 36,
+                                    borderRadius: 10,
+                                  ),
+                                ],
+                              ],
+                            ),
+                            _kit.renderSlot<Message>(
+                              SlotIds.messageBubbleBottom,
+                              context,
+                              msg,
+                              const SizedBox.shrink(),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   );
-                }
-                return ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) {
-                    final msg = messages[index];
-                    final isSelf = msg.direction == MessageDirection.send;
-                    final bubbleColor = isSelf
-                        ? _kit.config.primaryColor
-                        : Colors.grey.shade200;
-
-                    final isRichCard = msg.type == MessageType.location ||
-                        msg.type == MessageType.userCard ||
-                        msg.type == MessageType.image ||
-                        msg.type == MessageType.file;
-
-                    final bubble = GestureDetector(
-                      key: Key('em_msg_${msg.messageId}'),
-                      onLongPress: () => _showMessageMenu(context, msg),
-                      child: Container(
-                        constraints: const BoxConstraints(maxWidth: 260),
-                        padding: isRichCard
-                            ? EdgeInsets.zero
-                            : const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 9,
-                              ),
-                        decoration: isRichCard
-                            ? null
-                            : BoxDecoration(
-                                color: bubbleColor,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                        child: _buildMessageContent(context, msg),
-                      ),
-                    );
-
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Column(
-                        crossAxisAlignment: isSelf
-                            ? CrossAxisAlignment.end
-                            : CrossAxisAlignment.start,
-                        children: [
-                          _kit.renderSlot<Message>(
-                            SlotIds.messageBubbleTop,
-                            context,
-                            msg,
-                            const SizedBox.shrink(),
-                          ),
-                          Row(
-                            mainAxisAlignment: isSelf
-                                ? MainAxisAlignment.end
-                                : MainAxisAlignment.start,
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              if (!isSelf) ...[
-                                CircleAvatar(
-                                  radius: 16,
-                                  child: Text(
-                                    msg.from.isNotEmpty
-                                        ? msg.from[0].toUpperCase()
-                                        : '?',
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                              ],
-                              if (isSelf)
-                                _kit.renderSlot<Message>(
-                                  SlotIds.messageStatus,
-                                  context,
-                                  msg,
-                                  _buildStatusIndicator(msg),
-                                ),
-                              bubble,
-                              if (isSelf) ...[
-                                const SizedBox(width: 8),
-                                CircleAvatar(
-                                  radius: 16,
-                                  child: Text(
-                                    (msg.from.isNotEmpty ? msg.from[0] : 'M')
-                                        .toUpperCase(),
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          _kit.renderSlot<Message>(
-                            SlotIds.messageBubbleBottom,
-                            context,
-                            msg,
-                            const SizedBox.shrink(),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                );
-              },
+                },
+              ),
             ),
           ),
           // 输入框上方插槽
@@ -490,45 +701,197 @@ class _EmChatPageState extends State<EmChatPage> {
             widget.conversationId,
             const SizedBox.shrink(),
           ),
-          // 底部输入栏
-          SafeArea(
-            top: false,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                border: Border(top: BorderSide(color: Colors.grey.shade300)),
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    key: const Key('em_chat_plus_btn'),
-                    icon: Icon(_plusPanelOpen ? Icons.keyboard : Icons.add_circle_outline),
-                    onPressed: () {
-                      setState(() => _plusPanelOpen = !_plusPanelOpen);
-                    },
-                  ),
-                  Expanded(
-                    child: TextField(
-                      key: const Key('em_chat_input'),
-                      controller: _inputController,
-                      decoration: const InputDecoration(
-                        hintText: '输入消息...',
-                        isDense: true,
-                        border: OutlineInputBorder(),
-                        contentPadding:
-                            EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          // 底部输入栏：语音切换 / 输入框 / 表情 / + 或 发送按钮
+          Container(
+            decoration: const BoxDecoration(
+              color: EmColors.surface,
+              border: Border(top: BorderSide(color: EmColors.line, width: 0.8)),
+            ),
+            child: SafeArea(
+              top: false,
+              bottom: !_plusPanelOpen && !_emojiPanelOpen,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    // 左侧语音/键盘切换按钮
+                    IconButton(
+                      key: const Key('em_chat_voice_toggle_btn'),
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(
+                        _voiceMode
+                            ? Icons.keyboard_alt_outlined
+                            : Icons.mic_none_rounded,
+                        color: EmColors.ink,
                       ),
-                      onSubmitted: (_) => _sendText(),
+                      tooltip: _voiceMode ? '切换键盘' : '语音输入',
+                      onPressed: () {
+                        setState(() {
+                          _voiceMode = !_voiceMode;
+                          if (_voiceMode) {
+                            _plusPanelOpen = false;
+                            _emojiPanelOpen = false;
+                            FocusScope.of(context).unfocus();
+                          }
+                        });
+                      },
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  ElevatedButton(
-                    key: const Key('em_chat_send_btn'),
-                    onPressed: _sendText,
-                    child: const Text('发送'),
-                  ),
-                ],
+                    // 中间输入区：文本输入框 或 按住说话语音条
+                    Expanded(
+                      child: _voiceMode
+                          ? GestureDetector(
+                              key: const Key('em_chat_voice_hold_bar'),
+                              onTap: () {
+                                _kit.emitFeedback('info', '长按可录制语音消息');
+                              },
+                              onLongPressEnd: (_) async {
+                                final out = await _kit.run<void, VoiceRecordOutput>(
+                                  Ops.voiceRecord,
+                                  null,
+                                );
+                                if (out.file.localPath.isEmpty) return;
+                                final now =
+                                    DateTime.now().millisecondsSinceEpoch;
+                                await _kit.run(
+                                  Ops.messageSend,
+                                  MessageSendInput(
+                                    message: Message(
+                                      messageId: 'local-$now',
+                                      localId: 'local-$now',
+                                      conversationId: widget.conversationId,
+                                      conversationType: widget.conversationType,
+                                      from: _kit.currentUserId ?? '',
+                                      to: widget.conversationId,
+                                      type: MessageType.voice,
+                                      attachment: Attachment(
+                                        localPath: out.file.localPath,
+                                        durationMs: out.file.durationMs,
+                                      ),
+                                      timestamp: now,
+                                      localTimestamp: now,
+                                      status: MessageStatus.sending,
+                                      direction: MessageDirection.send,
+                                      ext: const {},
+                                    ),
+                                  ),
+                                );
+                              },
+                              child: Container(
+                                height: 40,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: EmColors.soft,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: const Text(
+                                  '按住 说话',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                    color: EmColors.ink,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : TextField(
+                              key: const Key('em_chat_input'),
+                              controller: _inputController,
+                              focusNode: _inputFocusNode,
+                              minLines: 1,
+                              maxLines: 4,
+                              textInputAction: TextInputAction.send,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                color: EmColors.ink,
+                              ),
+                              decoration: InputDecoration(
+                                hintText: '输入消息...',
+                                hintStyle: const TextStyle(
+                                  color: EmColors.muted,
+                                  fontSize: 14,
+                                ),
+                                isDense: true,
+                                filled: true,
+                                fillColor: EmColors.soft,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  borderSide: BorderSide.none,
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                              ),
+                              onSubmitted: (_) => _sendText(),
+                            ),
+                    ),
+                    // 右侧表情按钮
+                    IconButton(
+                      key: const Key('em_chat_emoji_btn'),
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(
+                        _emojiPanelOpen
+                            ? Icons.keyboard_alt_outlined
+                            : Icons.sentiment_satisfied_outlined,
+                        color: EmColors.ink,
+                      ),
+                      tooltip: '表情',
+                      onPressed: () {
+                        FocusScope.of(context).unfocus();
+                        setState(() {
+                          _voiceMode = false;
+                          _plusPanelOpen = false;
+                          _emojiPanelOpen = !_emojiPanelOpen;
+                        });
+                      },
+                    ),
+                    // 最右侧：有输入内容时显示翡翠绿「发送」按钮，为空时显示「+」按钮
+                    if (_hasInputText && !_voiceMode)
+                      SizedBox(
+                        height: 36,
+                        child: ElevatedButton(
+                          key: const Key('em_chat_send_btn'),
+                          onPressed: _sendText,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: primaryColor,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: const Text(
+                            '发送',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      )
+                    else
+                      IconButton(
+                        key: const Key('em_chat_plus_btn'),
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          _plusPanelOpen
+                              ? Icons.keyboard_alt_outlined
+                              : Icons.add_circle_outline,
+                          color: EmColors.ink,
+                        ),
+                        tooltip: '更多功能',
+                        onPressed: () {
+                          FocusScope.of(context).unfocus();
+                          setState(() {
+                            _voiceMode = false;
+                            _emojiPanelOpen = false;
+                            _plusPanelOpen = !_plusPanelOpen;
+                          });
+                        },
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -539,12 +902,17 @@ class _EmChatPageState extends State<EmChatPage> {
             widget.conversationId,
             const SizedBox.shrink(),
           ),
-          // 加号分页网格面板
+          // 快捷表情面板
+          if (_emojiPanelOpen) SafeArea(top: false, child: _buildEmojiPanel()),
+          // 4×2 白底图标卡片加号分页网格面板
           if (_plusPanelOpen)
-            EmComposerPlusGrid(
-              actions: _buildPlusActions(context),
-              columns: _kit.config.composerPlusColumns,
-              rows: _kit.config.composerPlusRows,
+            SafeArea(
+              top: false,
+              child: EmComposerPlusGrid(
+                actions: _buildPlusActions(context),
+                columns: _kit.config.composerPlusColumns,
+                rows: _kit.config.composerPlusRows,
+              ),
             ),
         ],
       ),

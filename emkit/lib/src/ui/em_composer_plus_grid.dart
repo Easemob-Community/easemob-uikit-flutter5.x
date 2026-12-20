@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart' hide ConnectionState;
 
 import '../core/em_action.dart';
+import 'em_theme.dart';
 
-/// 聊天页输入框加号扩展面板：分页网格组件。
-/// 默认每行 4 个、每页 2 行（每页 8 个），超出自动分页并显示底部指示点。
+/// 聊天页输入框加号扩展面板：4×2 白底图标卡片分页网格组件。
+/// 默认每行 4 个、每页 2 行（每页 8 个），超出自动分页并显示翡翠绿底部指示点。
 class EmComposerPlusGrid extends StatefulWidget {
   /// 要展示的动作列表（已通过 ActionListIds.composerPlus 过滤）
   final List<EmAction> actions;
@@ -22,7 +23,7 @@ class EmComposerPlusGrid extends StatefulWidget {
     required this.actions,
     this.columns = 4,
     this.rows = 2,
-    this.height = 220,
+    this.height = 236,
   });
 
   @override
@@ -48,7 +49,10 @@ class _EmComposerPlusGridState extends State<EmComposerPlusGrid> {
     return Container(
       key: const Key('em_composer_plus_grid'),
       height: widget.height,
-      color: Colors.grey.shade100,
+      decoration: const BoxDecoration(
+        color: EmColors.background,
+        border: Border(top: BorderSide(color: EmColors.line, width: 0.8)),
+      ),
       child: Column(
         children: [
           Expanded(
@@ -63,14 +67,16 @@ class _EmComposerPlusGridState extends State<EmComposerPlusGrid> {
                 return LayoutBuilder(
                   builder: (context, constraints) {
                     const hPad = 16.0;
-                    const vPad = 12.0;
+                    const vPad = 14.0;
                     const spacing = 10.0;
-                    final itemWidth =
-                        (constraints.maxWidth - hPad * 2 - spacing * (widget.columns - 1)) /
-                            widget.columns;
-                    final itemHeight =
-                        (constraints.maxHeight - vPad * 2 - spacing * (widget.rows - 1)) /
-                            widget.rows;
+                    final itemWidth = (constraints.maxWidth -
+                            hPad * 2 -
+                            spacing * (widget.columns - 1)) /
+                        widget.columns;
+                    final itemHeight = (constraints.maxHeight -
+                            vPad * 2 -
+                            spacing * (widget.rows - 1)) /
+                        widget.rows;
                     final ratio = (itemWidth > 0 && itemHeight > 0)
                         ? itemWidth / itemHeight
                         : 1.0;
@@ -91,7 +97,7 @@ class _EmComposerPlusGridState extends State<EmComposerPlusGrid> {
                         final action = pageItems[idx];
                         return InkWell(
                           key: Key('em_plus_action_${action.id}'),
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(14),
                           onTap: action.style == EmActionStyle.disabled
                               ? null
                               : () => action.perform(),
@@ -99,25 +105,33 @@ class _EmComposerPlusGridState extends State<EmComposerPlusGrid> {
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
                               Container(
-                                width: 44,
-                                height: 44,
+                                width: 52,
+                                height: 52,
                                 decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(12),
+                                  color: EmColors.surface,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: EmColors.line,
+                                    width: 0.8,
+                                  ),
                                 ),
                                 child: Icon(
                                   action.icon ?? Icons.extension,
+                                  size: 24,
                                   color: action.style == EmActionStyle.destructive
-                                      ? Colors.red
-                                      : Colors.black87,
+                                      ? EmColors.badge
+                                      : EmColors.ink,
                                 ),
                               ),
-                              const SizedBox(height: 4),
+                              const SizedBox(height: 6),
                               Text(
                                 action.label,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: EmColors.muted,
+                                ),
                               ),
                             ],
                           ),
@@ -129,7 +143,7 @@ class _EmComposerPlusGridState extends State<EmComposerPlusGrid> {
               },
             ),
           ),
-          // 多页时展示分页圆点指示器
+          // 多页时展示翡翠绿分页圆点指示器
           if (pageCount > 1)
             Padding(
               padding: const EdgeInsets.only(bottom: 10),
@@ -138,14 +152,14 @@ class _EmComposerPlusGridState extends State<EmComposerPlusGrid> {
                 children: List.generate(
                   pageCount,
                   (i) => Container(
-                    width: 6,
+                    width: i == _currentPage ? 14 : 6,
                     height: 6,
                     margin: const EdgeInsets.symmetric(horizontal: 3),
                     decoration: BoxDecoration(
-                      shape: BoxShape.circle,
+                      borderRadius: BorderRadius.circular(3),
                       color: i == _currentPage
-                          ? Theme.of(context).colorScheme.primary
-                          : Colors.grey.shade400,
+                          ? EmColors.brand
+                          : EmColors.line,
                     ),
                   ),
                 ),

@@ -347,17 +347,18 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 验证会话列表展示
+      // 验证三 Tab 导航展示与会话列表展示
       expect(find.text('爱丽丝'), findsOneWidget);
-      expect(find.text('3'), findsOneWidget);
+      expect(find.text('3'), findsAtLeastNWidgets(1));
+      expect(find.text('我的'), findsOneWidget);
 
-      // 切换到通讯录 Tab 再切回会话 Tab
+      // 切换到通讯录 Tab，验证「新的朋友」与「我的群聊」入口，再切回「消息」Tab
       await tester.tap(find.text('通讯录'));
       await tester.pumpAndSettle();
-      expect(find.text('好友申请'), findsOneWidget);
-      expect(find.text('群聊'), findsOneWidget);
+      expect(find.text('新的朋友'), findsOneWidget);
+      expect(find.text('我的群聊'), findsOneWidget);
 
-      await tester.tap(find.text('会话'));
+      await tester.tap(find.text('消息').last);
       await tester.pumpAndSettle();
 
       // 点击会话进入聊天页
@@ -365,13 +366,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(EmChatPage), findsOneWidget);
 
-      // 发送一条文本消息
+      // 发送一条文本消息（输入后自动切换为发送按钮，发送清空后切回 + 按钮）
       await tester.enterText(find.byKey(const Key('em_chat_input')), '你好 Flutter');
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('em_chat_send_btn')));
       await tester.pumpAndSettle();
       expect(find.text('你好 Flutter'), findsOneWidget);
 
-      // 展开加号分页网格并点击后续期功能（快捷回复）
+      // 长按刚发送的消息弹出消息菜单并验证翻译占位事件
+      await tester.longPress(find.text('你好 Flutter'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('em_msg_action_copy')), findsOneWidget);
+      expect(find.byKey(const Key('em_msg_action_translate')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('em_msg_action_translate')));
+      await tester.pumpAndSettle();
+      expect(unavailableFeatures, contains(FeatureIds.messageTranslate));
+
+      // 展开 4×2 加号分页网格并点击后续期功能（快捷回复）
       await tester.tap(find.byKey(const Key('em_chat_plus_btn')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('em_composer_plus_grid')), findsOneWidget);
@@ -379,6 +390,66 @@ void main() {
       await tester.tap(find.byKey(const Key('em_plus_action_quickReply')));
       await tester.pumpAndSettle();
       expect(unavailableFeatures, contains(FeatureIds.quickReply));
+    });
+
+    testWidgets('添加好友页调用 contact.searchUser 真搜索并支持附言发申请', (tester) async {
+      final kit = EmKit.instance;
+      kit.setup(null);
+      kit.override(Ops.contactSearchUser, (ContactSearchUserInput input) async {
+        return const ContactSearchUserOutput(
+          items: [User(userId: 'bob_real', nickname: '真实鲍勃')],
+        );
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: EmAddContactPage()));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('em_add_contact_search_field')),
+        'bob',
+      );
+      await tester.tap(find.byKey(const Key('em_add_contact_search_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('真实鲍勃'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('em_search_add_bob_real')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('em_add_contact_reason')),
+        '你好，请通过验证',
+      );
+      await tester.tap(find.byKey(const Key('em_add_contact_send_confirm')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('已申请'), findsOneWidget);
+    });
+
+    testWidgets('发起群聊页支持输入群名与勾选好友多选建群', (tester) async {
+      final kit = EmKit.instance;
+      kit.setup(null);
+      kit.dataLayer.setContacts(const [
+        User(userId: 'u1', nickname: '成员一'),
+        User(userId: 'u2', nickname: '成员二'),
+      ]);
+
+      await tester.pumpWidget(const MaterialApp(home: EmCreateGroupPage()));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('em_create_group_name_field')),
+        '翡翠绿产品群',
+      );
+      await tester.tap(find.byKey(const Key('em_create_group_member_u1')));
+      await tester.tap(find.byKey(const Key('em_create_group_member_u2')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('创建(2)'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('em_create_group_submit_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(EmChatPage), findsOneWidget);
+      expect(find.text('翡翠绿产品群'), findsOneWidget);
     });
 
     testWidgets('好友申请列表同意申请后自动写入联系人列表', (tester) async {
