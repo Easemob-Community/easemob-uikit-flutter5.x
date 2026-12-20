@@ -76,6 +76,11 @@ im_flutter_sdk (5.x)  ──▶  emkit (UIKit)  ──▶  宿主 App / Demo
 | <img src="./docs/images/07_group_detail.png" width="220" alt="群详情页" /> | <img src="./docs/images/08_chat_plus.png" width="220" alt="4x2 加号面板" /> | <img src="./docs/images/09_rich_messages.png" width="220" alt="富媒体消息气泡" /> |
 | 展示群成员网格、群名称/公告、邀请与移出成员、退群/解散群聊二次确认。 | 4×2 分页网格，内置相册、拍摄、视频、文件、位置、名片及后续期扩展入口。 | 图片、视频三态、文件收发双进度、声波语音条、名片与自定义静态地图位置卡片。 |
 
+| 10 [二期] 高阶消息综合态 | 11 [二期] 多选与批量转发 | 12 [二期] 合并转发详情页 |
+| :---: | :---: | :---: |
+| <img src="./docs/images/10_phase2_chat.png" width="220" alt="二期高阶消息综合态" /> | <img src="./docs/images/11_phase2_multiselect.png" width="220" alt="二期多选模式" /> | <img src="./docs/images/12_phase2_combine_detail.png" width="220" alt="二期合并转发详情页" /> |
+| 置顶横幅、引用回复、已编辑标注、表情回应胶囊、译文卡片与合并转发卡片。 | 左侧复选框勾选态与底部逐条转发 / 合并转发 / 批量删除工具栏。 | `EmCombineDetailPage` 完整呈现合并聊天记录子消息列表。 |
+
 ---
 
 ## 四、环境与依赖要求
