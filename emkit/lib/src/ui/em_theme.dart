@@ -316,6 +316,44 @@ String formatEmTimestamp(int? timestampMs) {
   return '${two(dt.month)}/${two(dt.day)}';
 }
 
+/// 格式化聊天页居中时间分组标签（今天 HH:mm / 昨天 HH:mm / 7天内 星期X HH:mm / 更早 M月d日 HH:mm）。
+String formatEmChatGroupTimestamp(int timestampMs, {DateTime? now}) {
+  if (timestampMs <= 0) return '';
+  final dt = DateTime.fromMillisecondsSinceEpoch(timestampMs);
+  final ref = now ?? DateTime.now();
+  final today = DateTime(ref.year, ref.month, ref.day);
+  final targetDay = DateTime(dt.year, dt.month, dt.day);
+  final diffDays = today.difference(targetDay).inDays;
+
+  String two(int v) => v.toString().padLeft(2, '0');
+  final hm = '${two(dt.hour)}:${two(dt.minute)}';
+
+  if (diffDays == 0) {
+    return hm;
+  }
+  if (diffDays == 1) {
+    return '昨天 $hm';
+  }
+  if (diffDays > 1 && diffDays < 7) {
+    const weekdays = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
+    final weekdayLabel = weekdays[dt.weekday - 1];
+    return '$weekdayLabel $hm';
+  }
+  return '${dt.month}月${dt.day}日 $hm';
+}
+
+/// 格式化文件字节大小为可读文本（B / KB / M）。
+String formatEmFileSize(int bytes) {
+  if (bytes >= 1024 * 1024) {
+    return '${(bytes / (1024.0 * 1024.0)).toStringAsFixed(1)} M';
+  }
+  if (bytes >= 1024) {
+    return '${(bytes / 1024.0).toStringAsFixed(1)} KB';
+  }
+  final safeBytes = bytes > 0 ? bytes : 1;
+  return '$safeBytes B';
+}
+
 /// 统一风格的二次确认弹窗工具（确保删除/退群/解散等危险操作必须二次确认）。
 Future<bool> showEmConfirmDialog(
   BuildContext context, {

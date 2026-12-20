@@ -247,6 +247,84 @@ class EmKit {
   // 已发送的 SDK ChatMessage 缓存（便于 resend / downloadAttachment）
   final Map<String, em.ChatMessage> _sdkMessageCache = {};
 
+  /// 附件下载进度响应式状态（messageId -> 0..100），供视频/文件等气泡实时展示进度条
+  final ValueNotifier<Map<String, int>> attachmentDownloadProgress =
+      ValueNotifier<Map<String, int>>(const {});
+
+  /// 更新指定消息的附件下载进度（0..100）
+  void setAttachmentDownloadProgress(String messageId, int progress) {
+    final clamped = progress.clamp(0, 100);
+    final next = Map<String, int>.from(attachmentDownloadProgress.value);
+    next[messageId] = clamped;
+    attachmentDownloadProgress.value = Map<String, int>.unmodifiable(next);
+  }
+
+  /// 清除指定消息的附件下载进度状态
+  void clearAttachmentDownloadProgress(String messageId) {
+    if (!attachmentDownloadProgress.value.containsKey(messageId)) return;
+    final next = Map<String, int>.from(attachmentDownloadProgress.value);
+    next.remove(messageId);
+    attachmentDownloadProgress.value = Map<String, int>.unmodifiable(next);
+  }
+
+  /// 触发消息附件下载并自动维护进度状态与内存消息刷新
+  Future<String> downloadAttachmentWithProgress(Message message) async {
+    final messageId = message.messageId;
+    // 防止同一消息重复并发下载
+    if (attachmentDownloadProgress.value.containsKey(messageId)) {
+      return message.attachment?.localPath ?? '';
+    }
+    setAttachmentDownloadProgress(messageId, 0);
+    try {
+      final out = await run(
+        Ops.messageDownloadAttachment,
+        MessageDownloadAttachmentInput(messageId: messageId),
+      );
+      clearAttachmentDownloadProgress(messageId);
+      // 若返回的 localPath 非空，同步刷新数据层中的消息对象，驱动气泡切换为已下载态
+      if (out.localPath.isNotEmpty) {
+        final current = dataLayer.findMessage(messageId) ?? message;
+        final att = current.attachment;
+        if (att != null && att.localPath != out.localPath) {
+          final updated = Message(
+            messageId: current.messageId,
+            localId: current.localId,
+            conversationId: current.conversationId,
+            conversationType: current.conversationType,
+            from: current.from,
+            to: current.to,
+            type: current.type,
+            text: current.text,
+            attachment: Attachment(
+              remoteUrl: att.remoteUrl,
+              localPath: out.localPath,
+              thumbnailUrl: att.thumbnailUrl,
+              fileName: att.fileName,
+              mimeType: att.mimeType,
+              sizeBytes: att.sizeBytes,
+              width: att.width,
+              height: att.height,
+              durationMs: att.durationMs,
+            ),
+            location: current.location,
+            card: current.card,
+            timestamp: current.timestamp,
+            localTimestamp: current.localTimestamp,
+            status: current.status,
+            direction: current.direction,
+            ext: current.ext,
+          );
+          dataLayer.upsertMessage(updated);
+        }
+      }
+      return out.localPath;
+    } catch (e) {
+      clearAttachmentDownloadProgress(messageId);
+      emitFeedback('error', '附件下载失败：$e');
+      rethrow;
+    }
+  }
+
   /// 当前配置只读访问
   EmKitConfig get config => _config;
 
@@ -298,6 +376,7 @@ class EmKit {
     _afterReceiveMiddlewares.clear();
     _pendingSends.clear();
     _sdkMessageCache.clear();
+    attachmentDownloadProgress.value = const {};
     intents.clear();
 
     // 1. 注册 kit 核心数据层 Op
@@ -356,6 +435,7 @@ class EmKit {
     _afterReceiveMiddlewares.clear();
     _pendingSends.clear();
     _sdkMessageCache.clear();
+    attachmentDownloadProgress.value = const {};
     intents.clear();
     events.clear();
     dataLayer.clear();
@@ -752,29 +832,46 @@ class EmKit {
       ),
     );
 
-    // 3. 消息发送状态事件（将 localId 替换为服务端 msgId）
+    // 3. 消息发送与附件下载状态事件（将 localId 替换为服务端 msgId，并实时同步附件下载进度）
     client.chatManager.addMessageEvent(
       'emkit_core',
       em.ChatMessageEvent(
+        onProgress: (msgId, progress) {
+          if (attachmentDownloadProgress.value.containsKey(msgId)) {
+            setAttachmentDownloadProgress(msgId, progress);
+          }
+        },
         onSuccess: (localId, serverMsg) {
+          final isPendingSend = _pendingSends.containsKey(localId);
           final catalogMsg = sdkMessageToCatalog(
             serverMsg,
-            statusOverride: MessageStatus.sent,
+            statusOverride: isPendingSend ? MessageStatus.sent : null,
             localIdOverride: localId,
           );
           _sdkMessageCache[serverMsg.msgId] = serverMsg;
-          dataLayer.replaceLocalMessageWithServer(localId, catalogMsg);
-          final pending = _pendingSends.remove(localId);
-          if (pending != null && !pending.isCompleted) {
-            pending.complete(catalogMsg);
+          clearAttachmentDownloadProgress(localId);
+          clearAttachmentDownloadProgress(serverMsg.msgId);
+          if (isPendingSend) {
+            dataLayer.replaceLocalMessageWithServer(localId, catalogMsg);
+            final pending = _pendingSends.remove(localId);
+            if (pending != null && !pending.isCompleted) {
+              pending.complete(catalogMsg);
+            }
+            _reloadConversationsSilently();
+          } else {
+            // 附件下载成功回调：同步最新 localPath 至活跃消息窗口
+            dataLayer.upsertMessage(catalogMsg);
           }
-          _reloadConversationsSilently();
         },
         onError: (localId, failedMsg, error) {
-          dataLayer.markMessageFailed(localId);
-          final pending = _pendingSends.remove(localId);
-          if (pending != null && !pending.isCompleted) {
-            pending.completeError(error);
+          clearAttachmentDownloadProgress(localId);
+          clearAttachmentDownloadProgress(failedMsg.msgId);
+          if (_pendingSends.containsKey(localId)) {
+            dataLayer.markMessageFailed(localId);
+            final pending = _pendingSends.remove(localId);
+            if (pending != null && !pending.isCompleted) {
+              pending.completeError(error);
+            }
           }
         },
       ),
@@ -1250,7 +1347,11 @@ class EmKit {
         throw StateError('未找到消息附件: ${input.messageId}');
       }
       await c.chatManager.downloadAttachment(msg);
-      final body = msg.body;
+      // 下载完成后重新加载一次消息以获取最新 localPath，并同步刷新内存数据层
+      final refreshed = await c.chatManager.loadMessage(input.messageId) ?? msg;
+      _sdkMessageCache[refreshed.msgId] = refreshed;
+      dataLayer.upsertMessage(sdkMessageToCatalog(refreshed));
+      final body = refreshed.body;
       String localPath = '';
       if (body is em.ChatFileMessageBody) {
         localPath = body.localPath;

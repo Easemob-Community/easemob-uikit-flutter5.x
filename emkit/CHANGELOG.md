@@ -1,5 +1,24 @@
 # 更新日志（CHANGELOG）
 
+## 0.2.2 - 2026-12-20
+
+- **修改人**：Flutter 端富媒体气泡同步工程师（Antigravity）
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.2`（由 `0.2.1` 升级）
+- **修改内容**：
+  1. **居中时间分组条（`em_chat_page.dart`、`em_theme.dart`）**：
+     - 新增 `formatEmChatGroupTimestamp` 时间分组格式化工具（支持今天 `HH:mm`、昨天 `昨天 HH:mm`、7 天内 `星期X HH:mm`、更早 `M月d日 HH:mm`）。
+     - 在 `EmChatPage` 中实现首条消息及间隔 > 5 分钟自动插入居中时间分组标签，消除每条气泡下的重复时间戳。
+  2. **微信风富媒体气泡套件（`em_rich_bubbles.dart`、`builtin_plugins.dart`）**：
+     - **视频三态气泡（`EmVideoBubble`）**：圆角封面图 + 底部渐变遮罩 + 右下角 `M:SS` 时长 + 中央 48×48 三态浮层（发送方/本地已存在显示播放按钮，接收方未下载显示下载按钮，点击下载显示环形进度条与百分比，下载完成后自动切换播放态）。
+     - **文件卡片（`EmFileBubble`）**：纯白圆角卡片，左侧 2 行文件名 + 格式化文件大小/下载状态 + 下载进度条（`LinearProgressIndicator`），右侧按扩展名着色的 42×48 文档图标（PDF 红、压缩包琥珀、代码/文档翡翠绿、音频蓝灰等）。
+     - **纯净圆角图片气泡（`EmImageBubble`）**：无外层多余绿/白框，按原始宽高比自适应展示并带柔和细描边与加载回退。
+     - **声波律动语音条（`EmVoiceBubble`、`EmVoiceWavePainter`）**：按时长弹性宽度 + `CustomPainter` 三道声波弧线（发送方朝左、接收方朝右，点击播放时 `Timer` 驱动 1→2→3 逐级律动动画）+ 秒数标签 `3"`。
+  3. **附件下载进度与封面回退增强（`em_kit.dart`、`em_data_layer.dart`）**：
+     - 在 `EmKit` 新增 `attachmentDownloadProgress`（`ValueNotifier<Map<String, int>>`）与 `downloadAttachmentWithProgress`，接入 `ChatMessageEvent.onProgress` 实时回调并在下载完成后自动刷新内存消息窗口。
+     - `sdkMessageToCatalog` 对视频封面在远端缩略图缺失时自动回退至 `thumbnailLocalPath`。
+  4. **测试验证**：新增 `test/rich_bubbles_test.dart` 覆盖时间分组与全部 4 类富媒体气泡交互，`flutter analyze` 0 issues，`flutter test` 31/31 全通过。
+
 ## 0.2.1 - 2026-12-20
 
 - **修改人**：Flutter 端测试与研发（Antigravity）

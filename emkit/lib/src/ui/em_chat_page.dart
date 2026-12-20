@@ -540,6 +540,13 @@ class _EmChatPageState extends State<EmChatPage> {
                     itemCount: messages.length,
                     itemBuilder: (context, index) {
                       final msg = messages[index];
+                      // 居中时间分组条：首条消息或与上一条消息间隔 > 5 分钟（300000 ms）时显示
+                      final showTimeDivider = index == 0 ||
+                          (msg.timestamp - messages[index - 1].timestamp).abs() >
+                              5 * 60 * 1000;
+                      final timeLabel = showTimeDivider
+                          ? formatEmChatGroupTimestamp(msg.timestamp)
+                          : '';
                       final isSelf = msg.direction == MessageDirection.send;
                       final senderUser = _kit.dataLayer.getUser(msg.from);
                       final senderName =
@@ -604,6 +611,35 @@ class _EmChatPageState extends State<EmChatPage> {
                               ? CrossAxisAlignment.end
                               : CrossAxisAlignment.start,
                           children: [
+                            // 居中时间分组条（替代每条气泡下的重复时间戳）
+                            if (showTimeDivider && timeLabel.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: 4,
+                                  bottom: 10,
+                                ),
+                                child: Center(
+                                  child: Container(
+                                    key: Key('em_msg_time_${msg.messageId}'),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: EmColors.soft,
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      timeLabel,
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: EmColors.muted,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             _kit.renderSlot<Message>(
                               SlotIds.messageBubbleTop,
                               context,

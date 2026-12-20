@@ -1,11 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart' hide ConnectionState;
 
 import '../core/em_kit.dart';
 import '../core/em_plugin.dart';
 import '../generated/catalog.dart';
 import '../nav_adapter.dart';
+import '../ui/em_rich_bubbles.dart';
 import '../ui/em_step_pages.dart';
 import '../ui/em_theme.dart';
 
@@ -317,59 +316,15 @@ class BuiltinMediaPlugin extends EmKitPlugin {
       return const MediaCaptureOutput(file: MediaFile(localPath: ''));
     });
 
-    // 图片气泡渲染器
+    // 纯净圆角图片气泡渲染器（无外层多余绿/白框）
     api.registerMessageRenderer(MessageTypeIds.image, (context, message) {
-      final att = message.attachment;
-      final localPath = att?.localPath;
-      final remoteUrl = att?.thumbnailUrl ?? att?.remoteUrl;
-      Widget preview;
-      if (localPath != null &&
-          localPath.isNotEmpty &&
-          File(localPath).existsSync()) {
-        preview = Image.file(File(localPath), width: 160, height: 160, fit: BoxFit.cover);
-      } else if (remoteUrl != null && remoteUrl.isNotEmpty) {
-        preview = Image.network(
-          remoteUrl,
-          width: 160,
-          height: 160,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => _mediaPlaceholder(Icons.broken_image, '图片加载失败'),
-        );
-      } else {
-        preview = _mediaPlaceholder(Icons.image, att?.fileName ?? '[图片]');
-      }
-      return ClipRRect(borderRadius: BorderRadius.circular(8), child: preview);
+      return EmImageBubble(message: message);
     });
 
-    // 视频气泡渲染器
+    // 微信风视频三态气泡渲染器（封面 + 底部渐变 + 时长 + 播放/下载/环形进度三态）
     api.registerMessageRenderer(MessageTypeIds.video, (context, message) {
-      final att = message.attachment;
-      final sec = ((att?.durationMs ?? 0) / 1000).ceil();
-      return _mediaPlaceholder(
-        Icons.play_circle_outline,
-        '视频${sec > 0 ? ' ${sec}s' : ''}',
-      );
+      return EmVideoBubble(message: message, kit: _kit);
     });
-  }
-
-  Widget _mediaPlaceholder(IconData icon, String label) {
-    return Container(
-      width: 160,
-      height: 100,
-      decoration: BoxDecoration(
-        color: Colors.grey.shade200,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      alignment: Alignment.center,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 32, color: Colors.grey.shade700),
-          const SizedBox(height: 4),
-          Text(label, style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
-        ],
-      ),
-    );
   }
 }
 
@@ -391,42 +346,9 @@ class BuiltinFilePlugin extends EmKitPlugin {
       return const FilePickOutput(file: MediaFile(localPath: ''));
     });
 
+    // 微信风纯白圆角文件卡片渲染器
     api.registerMessageRenderer(MessageTypeIds.file, (context, message) {
-      final att = message.attachment;
-      final sizeKb = ((att?.sizeBytes ?? 0) / 1024).toStringAsFixed(1);
-      return Container(
-        width: 210,
-        padding: const EdgeInsets.all(10),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: Colors.grey.shade300),
-        ),
-        child: Row(
-          children: [
-            const Icon(Icons.insert_drive_file, color: Colors.blueGrey, size: 28),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    att?.fileName ?? '文件',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w500),
-                  ),
-                  Text(
-                    '$sizeKb KB',
-                    style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      );
+      return EmFileBubble(message: message, kit: _kit);
     });
   }
 }
@@ -449,20 +371,9 @@ class BuiltinVoicePlugin extends EmKitPlugin {
       return const VoiceRecordOutput(file: MediaFile(localPath: ''));
     });
 
+    // 微信风语音条渲染器（弹性宽度 + 三道声波逐级律动动画 + 秒数）
     api.registerMessageRenderer(MessageTypeIds.voice, (context, message) {
-      final sec = ((message.attachment?.durationMs ?? 1000) / 1000).ceil();
-      // 己方消息在翡翠绿底色上使用白色，对方消息在白底气泡上使用墨色
-      final fgColor = message.direction == MessageDirection.send
-          ? Colors.white
-          : EmColors.ink;
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.graphic_eq, size: 18, color: fgColor),
-          const SizedBox(width: 6),
-          Text('$sec"', style: TextStyle(color: fgColor, fontSize: 14)),
-        ],
-      );
+      return EmVoiceBubble(message: message);
     });
   }
 }

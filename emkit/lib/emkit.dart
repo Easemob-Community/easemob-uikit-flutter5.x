@@ -26,6 +26,7 @@ export 'src/plugins/builtin_plugins.dart';
 
 // 一期核心 Flutter Widget 页面与主题组件
 export 'src/ui/em_theme.dart';
+export 'src/ui/em_rich_bubbles.dart';
 export 'src/ui/em_composer_plus_grid.dart';
 export 'src/ui/em_conversation_list_page.dart';
 export 'src/ui/em_chat_page.dart';

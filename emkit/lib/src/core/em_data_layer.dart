@@ -72,10 +72,15 @@ Message sdkMessageToCatalog(
     );
   } else if (body is em.ChatVideoMessageBody) {
     msgType = MessageType.video;
+    // 优先使用远端封面 URL，缺失时回退到本地封面路径
+    final thumbSource =
+        (body.thumbnailRemotePath != null && body.thumbnailRemotePath!.isNotEmpty)
+            ? body.thumbnailRemotePath
+            : body.thumbnailLocalPath;
     attachment = Attachment(
       remoteUrl: body.remotePath,
       localPath: body.localPath,
-      thumbnailUrl: body.thumbnailRemotePath,
+      thumbnailUrl: thumbSource,
       fileName: body.displayName,
       sizeBytes: body.fileSize,
       width: body.width?.toInt(),
