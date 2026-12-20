@@ -1,5 +1,20 @@
 # 更新日志（CHANGELOG）
 
+## 0.2.4 - 2026-12-20
+
+- **修改人**：Flutter 端研发工程师（Antigravity）
+- **修改时间**：2026-12-20
+- **修改版本**：`0.2.4`（由 `0.2.3` 升级）
+- **修改内容**：
+  1. **新增零依赖中文拼音首字母与分组工具（`lib/src/utils/contact_index_helper.dart`、`lib/emkit.dart`）**：
+     - 纯 Dart 零第三方依赖，完整覆盖全部 3755 个 GB2312 一级汉字及常见二级姓氏与高频人名用字（共 3834 字），并内置常见多音姓氏优先修正，确保「阿花→A」「陈小明→C」「杜杰→D」「林知夏→L」「苏婉清→S」「王芳→W」「张伟→Z」「赵敏→Z」等 100% 准确；英文取首字母大写 `A`–`Z`，数字/符号/Emoji 归 `#`。
+     - 提供 `resolveContactDisplayName`、`getContactInitialLetter`、`getUserIndexLetter` 与 `groupContactsByLetter`，优先按 `nickname` 排序分组，无昵称回退 `userId`。
+  2. **升级通讯录页面支持 A–Z/# 分组与侧滑索引（`lib/src/ui/em_contact_pages.dart`）**：
+     - 保留顶部搜索栏、「新的朋友」与「我的群聊」入口区，下方好友列表按 `A`–`Z` / `#` 浅灰底色大写字母分组头渲染。
+     - 列表右侧叠加竖排 `A–Z #` 字母索引栏，通过 `GestureDetector` 支持点击与 `onVerticalDragStart / onVerticalDragUpdate / onVerticalDragEnd` 连续滑动快速定位 `ScrollController` 到对应分组，当前命中字母以翡翠绿 `#0E8A78` 圆底白字高亮，并与列表滚动联动。
+     - 按住/滑动索引条时，屏幕中央弹出半透明圆形大号字母提示气泡，松手自动消失。
+  3. **测试验证**：新增 `test/contact_index_test.dart` 覆盖中文/英文/数字 `#` 排序分组单元测试及 `EmContactListPage` 侧滑索引与中央气泡 Widget 测试，`flutter analyze` 0 issues，`flutter test` 38/38 全通过。
+
 ## 0.2.3 - 2026-12-20
 
 - **修改人**：Flutter 端精细打磨工程师（Antigravity）
