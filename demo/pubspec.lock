@@ -47,7 +47,7 @@ packages:
       path: "../emkit"
       relative: true
     source: path
-    version: "0.3.0"
+    version: "0.3.1"
   emkit_reaction:
     dependency: "direct main"
     description:

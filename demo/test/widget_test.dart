@@ -125,4 +125,82 @@ void main() {
       findsOneWidget,
     );
   });
+
+  test('Demo 层通过 override(Ops.messageReport) 接管消息举报并透传会话上下文至 AppServer',
+      () async {
+    // 重置并初始化无 SDK 的 kit
+    EmKit.instance.reset();
+    EmKit.instance.setup(null);
+
+    // 预置一条待举报消息到数据层，验证自动提取 conversationId 与 conversationType
+    final now = DateTime.now().millisecondsSinceEpoch;
+    EmKit.instance.dataLayer.upsertMessage(
+      Message(
+        messageId: 'msg_report_1',
+        localId: 'msg_report_1',
+        conversationId: 'group_1001',
+        conversationType: ConversationType.group,
+        from: 'peer_user',
+        to: 'group_1001',
+        type: MessageType.text,
+        text: '违规测试消息',
+        timestamp: now,
+        localTimestamp: now,
+        status: MessageStatus.sent,
+        direction: MessageDirection.receive,
+        ext: const {},
+      ),
+    );
+
+    // 记录提交参数与 feedback 事件
+    Map<String, dynamic>? capturedRequest;
+    final feedbacks = <FeedbackPayload>[];
+    EmKit.instance.events.on(EventNames.feedback, (event) {
+      final payload = event.payload;
+      if (payload is FeedbackPayload) {
+        feedbacks.add(payload);
+      }
+    });
+
+    // 注册 demo 层 message.report override
+    configureDemoMessageReport(
+      EmKit.instance,
+      reportHandler: ({
+        required String messageId,
+        required String tag,
+        String? reason,
+        String? conversationId,
+        String? conversationType,
+      }) async {
+        capturedRequest = {
+          'messageId': messageId,
+          'tag': tag,
+          'reason': reason,
+          'conversationId': conversationId,
+          'conversationType': conversationType,
+        };
+        return {'reportId': '1', 'status': 'received'};
+      },
+    );
+
+    // 触发 Ops.messageReport
+    await EmKit.instance.run(
+      Ops.messageReport,
+      const MessageReportInput(
+        messageId: 'msg_report_1',
+        tag: '广告骚扰',
+        reason: '垃圾推广链接',
+      ),
+    );
+
+    // 校验完整请求参数与成功反馈
+    expect(capturedRequest, isNotNull);
+    expect(capturedRequest!['messageId'], 'msg_report_1');
+    expect(capturedRequest!['tag'], '广告骚扰');
+    expect(capturedRequest!['reason'], '垃圾推广链接');
+    expect(capturedRequest!['conversationId'], 'group_1001');
+    expect(capturedRequest!['conversationType'], 'group');
+    expect(feedbacks.length, 1);
+    expect(feedbacks.first.messageKey, '举报已提交，感谢反馈');
+  });
 }

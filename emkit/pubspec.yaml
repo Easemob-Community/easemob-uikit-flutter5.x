@@ -1,6 +1,6 @@
 name: emkit
 description: "环信 UIKit 5.x Flutter 组件库（基于 im_flutter_sdk 5.x）"
-version: 0.3.0
+version: 0.3.1
 homepage:
 
 environment:

@@ -60,6 +60,9 @@ Future<void> main() async {
     },
   );
 
+  // 3b. 覆盖 message.report 对接 server-demo `/api/messages/report`（环信 5.x SDK 不支持客户端消息举报，由业务 AppServer 承接）
+  configureDemoMessageReport(EmKit.instance);
+
   // 4. 位置地图卡片扩展点示范：beforeSend/afterReceive 写入 ext['thumbnailUrl'] + 自定义地图卡片渲染器
   configureDemoLocationCard(EmKit.instance);
 
@@ -954,6 +957,38 @@ class _DemoProfilePageState extends State<DemoProfilePage> {
       ),
     );
   }
+}
+
+/// 宿主层消息举报提交回调签名（便于单元测试注入桩函数，默认走 AppServerService.instance.reportMessage）。
+typedef DemoReportMessageHandler = Future<Map<String, dynamic>> Function({
+  required String messageId,
+  required String tag,
+  String? reason,
+  String? conversationId,
+  String? conversationType,
+});
+
+/// 接管 `Ops.messageReport`，将消息举报真实提交至 server-demo `POST /api/messages/report`。
+/// 环信 5.x 客户端 SDK 已不再支持消息举报，由宿主（demo 层）承接并与业务 AppServer 交互。
+void configureDemoMessageReport(
+  EmKit kit, {
+  DemoReportMessageHandler? reportHandler,
+}) {
+  // 默认使用 AppServerService.instance.reportMessage 发起鉴权 POST 请求
+  final submitter = reportHandler ?? AppServerService.instance.reportMessage;
+  kit.override(Ops.messageReport, (MessageReportInput input) async {
+    // 从数据层查找被举报消息，自动补充会话 ID 与会话类型
+    final msg = kit.dataLayer.findMessage(input.messageId);
+    await submitter(
+      messageId: input.messageId,
+      tag: input.tag,
+      reason: input.reason,
+      conversationId: msg?.conversationId,
+      conversationType: msg?.conversationType.name,
+    );
+    // 提交成功后派发反馈事件，由宿主统一提示
+    kit.emitFeedback('info', '举报已提交，感谢反馈');
+  });
 }
 
 /// 生成指向本地 server-demo `/api/mock-map` 的静态地图 PNG 地址。

@@ -1,5 +1,18 @@
 # 更新日志（CHANGELOG）
 
+## 0.3.1 - 2026-12-21
+
+- **修改人**：Flutter 端研发工程师（Antigravity）
+- **修改时间**：2026-12-21
+- **修改版本**：`0.3.1`（由 `0.3.0` 升级）
+- **修改内容**：
+  1. **明确 Kit 层消息举报分层边界（`emkit/lib/src/core/em_kit.dart`）**：
+     - 环信 5.x 客户端 SDK 已明确不再支持消息举报，`Ops.messageReport` 默认实现不调用 SDK、不请求 AppServer，仅派发 `EventNames.feedback` 提示宿主由业务 AppServer 承接并通过 `override(Ops.messageReport)` 接管提交。
+  2. **Demo 层对接 `server-demo` 真实消息举报（`demo/lib/chat_service.dart`、`demo/lib/main.dart`）**：
+     - `AppServerService` 新增 `reportMessage(...)`，携带 `Bearer <sessionToken>` 调用 `POST /api/messages/report` 持久化举报记录；
+     - `main()` 在 `EmKit.instance.setup` 后通过 `configureDemoMessageReport` 覆盖 `Ops.messageReport`，自动从 `dataLayer` 补齐 `conversationId`/`conversationType` 提交至 `server-demo` 并在成功后派发反馈提示。
+  3. **测试验证**：在 `emkit/test/phase2_test.dart` 与 `demo/test/widget_test.dart` 补充默认提示与 Demo 覆盖接管测试，`emkit` 与 `demo` 均通过 `flutter analyze && flutter test`。
+
 ## 0.3.0 - 2026-12-20
 
 - **修改人**：Flutter 端研发工程师（Antigravity）

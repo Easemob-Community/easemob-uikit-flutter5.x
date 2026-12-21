@@ -2070,10 +2070,13 @@ class EmKit {
       );
     }, owner: 'core');
 
-    // ---- 消息举报（im_flutter_sdk 5.1.0 暂未提供 reportMessage，支持宿主 override 接管） ----
+    // ---- 消息举报（环信 5.x 客户端 SDK 已明确不再支持消息举报，统一由业务 AppServer 承接） ----
     _registerOpWithOwner(Ops.messageReport, (MessageReportInput input) async {
-      // 预留标准 Op 契约：宿主可通过 override 对接业务服务端或未来 SDK 接口
-      emitFeedback('info', '举报已提交，感谢反馈');
+      // Kit 层不调用 SDK、不直接请求 AppServer；默认仅派发 feedback 提示宿主通过 override(Ops.messageReport) 接管
+      emitFeedback(
+        'info',
+        '消息举报由业务 AppServer 承接，请宿主通过 override(Ops.messageReport) 接管提交',
+      );
     }, owner: 'core');
 
     // ---- 消息表情回应（Reaction） ----

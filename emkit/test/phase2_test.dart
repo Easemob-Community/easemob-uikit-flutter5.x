@@ -250,6 +250,35 @@ void main() {
     expect(find.text('第二条记录'), findsOneWidget);
   });
 
+  test('Ops.messageReport 默认实现不调用 SDK，仅派发 feedback 提示宿主通过 override 接管', () async {
+    // 初始化无 SDK 的 kit 实例
+    EmKit.instance.setup(null);
+    // 收集派发的 feedback 事件
+    final feedbacks = <FeedbackPayload>[];
+    EmKit.instance.events.on(EventNames.feedback, (event) {
+      final payload = event.payload;
+      if (payload is FeedbackPayload) {
+        feedbacks.add(payload);
+      }
+    });
+
+    // 直接执行默认 message.report Op
+    await EmKit.instance.run(
+      Ops.messageReport,
+      const MessageReportInput(
+        messageId: 'm-default-report-1',
+        tag: '广告骚扰',
+        reason: '测试默认提示',
+      ),
+    );
+
+    // 校验仅派发提示宿主通过 override(Ops.messageReport) 接管的反馈事件
+    expect(feedbacks.length, 1);
+    expect(feedbacks.first.kind, 'info');
+    expect(feedbacks.first.messageKey, contains('AppServer'));
+    expect(feedbacks.first.messageKey, contains('override(Ops.messageReport)'));
+  });
+
   testWidgets('builtin.report：举报页面选择原因并提交 Ops.messageReport', (tester) async {
     MessageReportInput? captured;
     EmKit.instance.setup(null);

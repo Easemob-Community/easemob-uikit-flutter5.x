@@ -228,6 +228,34 @@ class AppServerService {
     }).toList();
   }
 
+  /// 提交消息举报记录至 AppServer（`POST /api/messages/report`，携带 Bearer sessionToken）。
+  /// 环信 5.x 客户端 SDK 已不再支持消息举报，由业务 AppServer 统一承接与落盘。
+  Future<Map<String, dynamic>> reportMessage({
+    required String messageId,
+    required String tag,
+    String? reason,
+    String? conversationId,
+    String? conversationType,
+  }) async {
+    // 组装符合 server-demo `/api/messages/report` 契约的 JSON 请求体
+    final payload = <String, dynamic>{
+      'messageId': messageId,
+      'tag': tag,
+      'reason': reason ?? '',
+      if (conversationId != null && conversationId.isNotEmpty)
+        'conversationId': conversationId,
+      if (conversationType != null && conversationType.isNotEmpty)
+        'conversationType': conversationType,
+    };
+    // 携带 Bearer <sessionToken> 提交至 server-demo
+    return _requestJson(
+      'POST',
+      '/api/messages/report',
+      body: payload,
+      requireAuth: true,
+    );
+  }
+
   /// 清理本地 AppServer 会话态
   void logout() {
     _sessionToken = null;
