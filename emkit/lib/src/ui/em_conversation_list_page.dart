@@ -383,7 +383,18 @@ class _EmConversationListPageState extends State<EmConversationListPage> {
                     ),
                     itemBuilder: (context, index) {
                       final conv = items[index];
-                      final displayName = conv.name ?? conv.conversationId;
+                      // 单聊优先从数据层用户缓存取最新昵称与头像，确保资料更新后即时生效
+                      final peerUser = conv.type == ConversationType.single
+                          ? _kit.dataLayer.getUser(conv.conversationId)
+                          : null;
+                      final displayName = (peerUser?.nickname != null &&
+                              peerUser!.nickname!.isNotEmpty)
+                          ? peerUser.nickname!
+                          : (conv.name ?? conv.conversationId);
+                      final displayAvatarUrl = (peerUser?.avatarUrl != null &&
+                              peerUser!.avatarUrl!.isNotEmpty)
+                          ? peerUser.avatarUrl
+                          : conv.avatarUrl;
                       final timeText = formatEmTimestamp(
                         conv.lastMessageAt > 0
                             ? conv.lastMessageAt
@@ -450,7 +461,7 @@ class _EmConversationListPageState extends State<EmConversationListPage> {
                           leading: EmAvatar(
                             name: displayName,
                             seed: conv.conversationId,
-                            avatarUrl: conv.avatarUrl,
+                            avatarUrl: displayAvatarUrl,
                             isGroup: conv.type == ConversationType.group,
                             size: 46,
                             borderRadius: 12,

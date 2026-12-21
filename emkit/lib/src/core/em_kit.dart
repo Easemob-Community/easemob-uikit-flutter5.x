@@ -1116,6 +1116,61 @@ class EmKit {
         },
       ),
     );
+
+    // 7. 用户资料变更监听：远端或己方资料更新后实时写回数据层并驱动各页面刷新
+    client.userInfoManager.addEventHandler(
+      'emkit_core',
+      em.ChatUserInfoEventHandler(
+        onSelfUserInfoUpdate: (info) {
+          dataLayer.upsertUsers([_sdkUserInfoToCatalog(info)]);
+        },
+        onUserInfoUpdate: (infos) {
+          if (infos.isEmpty) return;
+          dataLayer.upsertUsers(infos.map(_sdkUserInfoToCatalog).toList());
+        },
+      ),
+    );
+  }
+
+  /// 将环信 SDK 的 ChatUserInfo 转换为 catalog User 模型
+  User _sdkUserInfoToCatalog(em.ChatUserInfo info) {
+    final nick = info.nickName?.trim();
+    final avatar = info.avatarUrl?.trim();
+    return User(
+      userId: info.userId,
+      nickname: (nick != null && nick.isNotEmpty) ? nick : null,
+      avatarUrl: (avatar != null && avatar.isNotEmpty) ? avatar : null,
+    );
+  }
+
+  /// 批量补齐缺失用户资料：优先调用宿主配置的 userProvider，未配置时回退环信 SDK 拉取
+  Future<void> ensureUserProfiles(Iterable<String> userIds) async {
+    await dataLayer.ensureUsers(
+      userIds,
+      _config.userProvider,
+      fallbackFetcher: _client != null ? _fetchUserProfilesFromSdk : null,
+    );
+  }
+
+  /// 通过环信 5.x SDK userInfoManager 分批拉取远端用户资料（每次最多 100 个）
+  Future<List<User>> _fetchUserProfilesFromSdk(List<String> userIds) async {
+    final c = _client;
+    if (c == null || userIds.isEmpty) return const [];
+    final results = <User>[];
+    const batchSize = 100;
+    for (var i = 0; i < userIds.length; i += batchSize) {
+      final end = (i + batchSize < userIds.length) ? i + batchSize : userIds.length;
+      final chunk = userIds.sublist(i, end);
+      try {
+        final map = await c.userInfoManager.fetchUserInfoById(chunk);
+        for (final entry in map.entries) {
+          results.add(_sdkUserInfoToCatalog(entry.value));
+        }
+      } catch (_) {
+        // 拉取失败时忽略，避免阻塞聊天或列表渲染
+      }
+    }
+    return results;
   }
 
   void _detachSdkListeners() {
@@ -1127,6 +1182,7 @@ class EmKit {
     _client!.contactManager.removeEventHandler('emkit_core');
     _client!.groupManager.removeEventHandler('emkit_core');
     _client!.chatThreadManager.removeEventHandler('emkit_core');
+    _client!.userInfoManager.removeEventHandler('emkit_core');
   }
 
   Future<void> _tryRenewToken() async {
@@ -1143,6 +1199,7 @@ class EmKit {
   }
 
   Future<void> _handleMessagesReceived(List<em.ChatMessage> sdkMsgs) async {
+    final senderIds = <String>{};
     for (final sdkMsg in sdkMsgs) {
       _sdkMessageCache[sdkMsg.msgId] = sdkMsg;
       Message? msg = sdkMessageToCatalog(sdkMsg);
@@ -1153,7 +1210,14 @@ class EmKit {
       }
       if (msg != null) {
         dataLayer.upsertMessage(msg);
+        if (msg.from.isNotEmpty) {
+          senderIds.add(msg.from);
+        }
       }
+    }
+    // 异步补齐新消息发送者资料，驱动气泡头像与昵称实时更新
+    if (senderIds.isNotEmpty) {
+      unawaited(ensureUserProfiles(senderIds));
     }
     await _reloadConversationsSilently();
   }
@@ -1233,6 +1297,8 @@ class EmKit {
       for (final p in _plugins) {
         p.onLogin(input.userId);
       }
+      // 登录后静默补齐当前登录用户自身资料与会话列表
+      unawaited(ensureUserProfiles([input.userId]));
       await _reloadConversationsSilently();
     }, owner: 'core');
 
@@ -1266,11 +1332,14 @@ class EmKit {
           ),
         );
         dataLayer.setConversations(items);
-        // 触发宿主异步补齐用户资料
-        final singleIds = items
-            .where((e) => e.type == ConversationType.single)
-            .map((e) => e.conversationId);
-        unawaited(dataLayer.ensureUsers(singleIds, _config.userProvider));
+        // 触发宿主或 SDK 异步补齐单聊对端与当前登录用户的资料
+        final profileIds = <String>{
+          ...items
+              .where((e) => e.type == ConversationType.single)
+              .map((e) => e.conversationId),
+          if (currentUserId != null && currentUserId!.isNotEmpty) currentUserId!,
+        };
+        unawaited(ensureUserProfiles(profileIds));
       }
       return ConversationLoadListOutput(items: dataLayer.conversations);
     }, owner: 'core');
@@ -1481,6 +1550,13 @@ class EmKit {
         items.add(sdkMessageToCatalog(sdkMsg));
       }
       dataLayer.upsertMessages(items);
+      // 收集历史消息发送者、单聊对端与当前登录用户 ID，批量补齐头像与昵称资料
+      final profileIds = <String>{
+        ...items.map((m) => m.from).where((id) => id.isNotEmpty),
+        if (input.type == ConversationType.single) input.conversationId,
+        if (currentUserId != null && currentUserId!.isNotEmpty) currentUserId!,
+      };
+      unawaited(ensureUserProfiles(profileIds));
       return MessageLoadHistoryOutput(items: items);
     }, owner: 'core');
 
@@ -1561,7 +1637,7 @@ class EmKit {
             .map((id) => dataLayer.getUser(id) ?? User(userId: id))
             .toList();
         dataLayer.setContacts(users);
-        unawaited(dataLayer.ensureUsers(ids, _config.userProvider));
+        unawaited(ensureUserProfiles(ids));
       }
       return ContactLoadListOutput(items: dataLayer.contacts);
     }, owner: 'core');

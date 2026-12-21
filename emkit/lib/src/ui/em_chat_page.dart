@@ -105,7 +105,25 @@ class _EmChatPageState extends State<EmChatPage> {
         ),
       );
     } catch (_) {}
+    // 批量补齐当前会话参与者与历史消息发送者（含当前登录用户自己）的头像与昵称
+    _ensureProfilesForMessages(_kit.dataLayer.messages);
     _scrollToBottom();
+  }
+
+  /// 收集当前消息列表及会话中缺失资料的用户 ID（含当前登录用户），批量触发资料拉取
+  void _ensureProfilesForMessages(List<Message> messages) {
+    final ids = <String>{
+      if (_kit.currentUserId != null && _kit.currentUserId!.isNotEmpty)
+        _kit.currentUserId!,
+      if (widget.conversationType == ConversationType.single)
+        widget.conversationId,
+      for (final m in messages)
+        if (m.from.isNotEmpty) m.from,
+    };
+    final missing = ids.where(_kit.dataLayer.needsUserProfile).toList();
+    if (missing.isNotEmpty) {
+      unawaited(_kit.ensureUserProfiles(missing));
+    }
   }
 
   /// 滚动消息列表到底部
@@ -498,80 +516,109 @@ class _EmChatPageState extends State<EmChatPage> {
 
   @override
   Widget build(BuildContext context) {
-    final headerTitle = widget.title ?? widget.conversationId;
     final primaryColor = _kit.config.primaryColor;
 
-    return Scaffold(
-      backgroundColor: EmColors.background,
-      resizeToAvoidBottomInset: true,
-      appBar: AppBar(
-        title: Text(headerTitle),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.call_outlined),
-            tooltip: '语音通话',
-            onPressed: () => _kit.emitFeatureUnavailable(FeatureIds.callAudio),
+    // 订阅用户资料变更流，确保资料异步补齐或修改个人资料后聊天页标题与气泡头像/昵称实时刷新
+    return StreamBuilder<Map<String, User>>(
+      stream: _kit.dataLayer.userStream,
+      initialData: _kit.dataLayer.users,
+      builder: (context, userSnapshot) {
+        final usersMap = userSnapshot.data ?? _kit.dataLayer.users;
+        // 单聊优先使用最新缓存昵称作为标题（仅当未指定自定义非 ID 标题时自动更新）
+        final peerUser = widget.conversationType == ConversationType.single
+            ? usersMap[widget.conversationId]
+            : null;
+        final peerNick = peerUser?.nickname?.trim();
+        final String headerTitle;
+        if (peerNick != null &&
+            peerNick.isNotEmpty &&
+            (widget.title == null || widget.title == widget.conversationId)) {
+          headerTitle = peerNick;
+        } else {
+          headerTitle = widget.title ?? widget.conversationId;
+        }
+
+        return Scaffold(
+          backgroundColor: EmColors.background,
+          resizeToAvoidBottomInset: true,
+          appBar: AppBar(
+            title: Text(headerTitle),
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.call_outlined),
+                tooltip: '语音通话',
+                onPressed: () =>
+                    _kit.emitFeatureUnavailable(FeatureIds.callAudio),
+              ),
+              IconButton(
+                key: const Key('em_chat_info_btn'),
+                icon: const Icon(Icons.more_horiz),
+                tooltip: '详情',
+                onPressed: _openInfoPage,
+              ),
+            ],
           ),
-          IconButton(
-            key: const Key('em_chat_info_btn'),
-            icon: const Icon(Icons.more_horiz),
-            tooltip: '详情',
-            onPressed: _openInfoPage,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          // 聊天页顶部横幅插槽
-          _kit.renderSlot<String>(
-            SlotIds.chatBanner,
-            context,
-            widget.conversationId,
-            const SizedBox.shrink(),
-          ),
-          // 消息列表（点击空白处收起键盘与面板）
-          Expanded(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: _dismissKeyboardAndPanels,
-              child: StreamBuilder<List<Message>>(
-                stream: _kit.dataLayer.messageStream,
-                initialData: _kit.dataLayer.messages,
-                builder: (context, snapshot) {
-                  final messages = snapshot.data ?? const <Message>[];
-                  if (messages.isEmpty) {
-                    return const Center(
-                      child: Text(
-                        '暂无消息，发送一条开始聊天吧',
-                        style: TextStyle(color: EmColors.muted, fontSize: 14),
-                      ),
-                    );
-                  }
-                  return ListView.builder(
-                    controller: _scrollController,
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 12,
-                    ),
-                    itemCount: messages.length,
-                    itemBuilder: (context, index) {
-                      final msg = messages[index];
-                      // 居中时间分组条：首条消息或与上一条消息间隔 > 5 分钟（300000 ms）时显示
-                      final showTimeDivider = index == 0 ||
-                          (msg.timestamp - messages[index - 1].timestamp).abs() >
-                              5 * 60 * 1000;
-                      final timeLabel = showTimeDivider
-                          ? formatEmChatGroupTimestamp(msg.timestamp)
-                          : '';
-                      final isSelf = msg.direction == MessageDirection.send;
-                      final senderUser = _kit.dataLayer.getUser(msg.from);
-                      final senderName =
-                          (senderUser?.nickname != null &&
+          body: Column(
+            children: [
+              // 聊天页顶部横幅插槽
+              _kit.renderSlot<String>(
+                SlotIds.chatBanner,
+                context,
+                widget.conversationId,
+                const SizedBox.shrink(),
+              ),
+              // 消息列表（点击空白处收起键盘与面板）
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: _dismissKeyboardAndPanels,
+                  child: StreamBuilder<List<Message>>(
+                    stream: _kit.dataLayer.messageStream,
+                    initialData: _kit.dataLayer.messages,
+                    builder: (context, snapshot) {
+                      final messages = snapshot.data ?? const <Message>[];
+                      // 消息列表更新时自动检查并批量补齐缺失发送者（含己方）的头像与昵称
+                      if (messages.isNotEmpty) {
+                        _ensureProfilesForMessages(messages);
+                      }
+                      if (messages.isEmpty) {
+                        return const Center(
+                          child: Text(
+                            '暂无消息，发送一条开始聊天吧',
+                            style:
+                                TextStyle(color: EmColors.muted, fontSize: 14),
+                          ),
+                        );
+                      }
+                      return ListView.builder(
+                        controller: _scrollController,
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        itemCount: messages.length,
+                        itemBuilder: (context, index) {
+                          final msg = messages[index];
+                          // 居中时间分组条：首条消息或与上一条消息间隔 > 5 分钟（300000 ms）时显示
+                          final showTimeDivider = index == 0 ||
+                              (msg.timestamp - messages[index - 1].timestamp)
+                                      .abs() >
+                                  5 * 60 * 1000;
+                          final timeLabel = showTimeDivider
+                              ? formatEmChatGroupTimestamp(msg.timestamp)
+                              : '';
+                          final isSelf = msg.direction == MessageDirection.send;
+                          final senderId = msg.from.isNotEmpty
+                              ? msg.from
+                              : (isSelf ? (_kit.currentUserId ?? '') : '');
+                          final senderUser =
+                              usersMap[senderId] ?? _kit.dataLayer.getUser(senderId);
+                          final senderName = (senderUser?.nickname != null &&
                                   senderUser!.nickname!.isNotEmpty)
                               ? senderUser.nickname!
-                              : msg.from;
+                              : senderId;
 
                       final isRichCard = msg.type == MessageType.location ||
                           msg.type == MessageType.userCard ||
@@ -1100,6 +1147,8 @@ class _EmChatPageState extends State<EmChatPage> {
             ),
         ],
       ),
+    );
+      },
     );
   }
 }

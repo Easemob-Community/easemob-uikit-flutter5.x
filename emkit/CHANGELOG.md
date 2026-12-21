@@ -1,5 +1,22 @@
 # 更新日志（CHANGELOG）
 
+## 0.3.2 - 2026-12-21
+
+- **修改人**：Flutter 端研发工程师（Antigravity）
+- **修改时间**：2026-12-21
+- **修改版本**：`0.3.2`（由 `0.3.1` 升级）
+- **修改内容**：
+  1. **完善消息气泡/会话列表/通讯录真实头像（`avatarUrl`）与昵称（`nickname`）实时渲染**：
+     - `EmDataLayer`（`emkit/lib/src/core/em_data_layer.dart`）：新增 `needsUserProfile` 去重检测（配合 `_inflightUserIds`/`_attemptedUserIds` 防止重复并发拉取），优化 `upsertUsers` 合并更新逻辑并支持 `fallbackFetcher`；
+     - `EmKit`（`emkit/lib/src/core/em_kit.dart`）：新增 `ensureUserProfiles(...)`（优先调用宿主 `userProvider`，未配置时自动分批回退环信 5.x SDK `userInfoManager.fetchUserInfoById`），注册 `ChatUserInfoEventHandler`（`onSelfUserInfoUpdate` / `onUserInfoUpdate`），并在登录、拉取会话、拉取联系人、拉取历史消息与收到新消息时自动补齐缺失资料；
+     - `EmChatPage`（`emkit/lib/src/ui/em_chat_page.dart`）：订阅 `dataLayer.userStream` 实时刷新单聊标题与己方/对方消息气泡头像及昵称，进入聊天页或消息列表更新时自动收集缺失资料的 `senderId`（含当前登录用户自己）批量拉取资料；
+     - `EmConversationListPage`、`EmContactListPage`：优先读取数据层最新用户资料缓存，确保个人资料修改后聊天页、会话列表与通讯录即时同步刷新；
+     - `Demo`（`demo/lib/chat_service.dart`、`demo/lib/main.dart`）：`AppServerService` 新增 `fetchUserProfiles` 并注入 `EmKitConfig.userProvider`。
+  2. **补充定制化效果实拍图与文档对比（`docs/images/custom/`、`docs/customization.md`）**：
+     - 在 iOS Simulator（iPhone 16）采集 4 张定制化效果实拍图：`custom_01_theme_brand.png`（第 1 档深海蓝 `#2563EB` 主题）、`custom_02_plus_actions.png`（第 3 档定制加号面板）、`custom_03_slots.png`（第 5 档顶部横幅与气泡底部业务标签插槽）、`custom_04_custom_renderer.png`（消息管道与收发双方向位置静态地图卡片）；
+     - 更新 `docs/customization.md`，在对应章节下方插入默认效果与定制效果的并排对比表格。
+  3. **测试验证**：新增 `emkit/test/user_profile_realtime_test.dart`，`emkit`（47/47）与 `demo`（4/4）均通过 `flutter test` 与 `flutter analyze`（0 issues）。
+
 ## 0.3.1 - 2026-12-21
 
 - **修改人**：Flutter 端研发工程师（Antigravity）

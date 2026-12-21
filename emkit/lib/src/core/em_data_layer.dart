@@ -542,8 +542,12 @@ class EmDataLayer {
   /// 获取指定群组详情缓存
   Group? getGroup(String groupId) => _groups[groupId];
 
-  // ---- 用户资料缓存（由宿主 UserProvider 异步补齐） ----
+  // ---- 用户资料缓存（由宿主 UserProvider 或 SDK 异步补齐） ----
   final Map<String, User> _users = {};
+  // 正在请求中的用户 ID 集合（防止短时间内重复并发拉取同一用户资料）
+  final Set<String> _inflightUserIds = {};
+  // 本次会话已尝试拉取过的用户 ID 集合（避免对无远端资料的用户反复轮询）
+  final Set<String> _attemptedUserIds = {};
   final StreamController<Map<String, User>> _userController =
       StreamController<Map<String, User>>.broadcast();
 
@@ -555,6 +559,20 @@ class EmDataLayer {
 
   /// 获取单个用户资料（不存在时返回 null）
   User? getUser(String userId) => _users[userId];
+
+  /// 判断指定用户是否仍需补齐远端资料（未在请求中、未尝试过，且缺少昵称或头像）
+  bool needsUserProfile(String userId) {
+    if (userId.isEmpty) return false;
+    if (_inflightUserIds.contains(userId) || _attemptedUserIds.contains(userId)) {
+      return false;
+    }
+    final cached = _users[userId];
+    if (cached == null) return true;
+    final hasNick = cached.nickname != null && cached.nickname!.trim().isNotEmpty;
+    final hasAvatar =
+        cached.avatarUrl != null && cached.avatarUrl!.trim().isNotEmpty;
+    return !hasNick && !hasAvatar;
+  }
 
   // ==================== 会话操作 ====================
 
@@ -1157,9 +1175,23 @@ class EmDataLayer {
   void upsertUsers(List<User> items) {
     if (items.isEmpty) return;
     for (final u in items) {
-      _users[u.userId] = u;
+      if (u.userId.isEmpty) continue;
+      // 合并已有资料，避免局部更新把已有非空昵称或头像覆盖为空
+      final prev = _users[u.userId];
+      final nextNick = (u.nickname != null && u.nickname!.trim().isNotEmpty)
+          ? u.nickname!.trim()
+          : prev?.nickname;
+      final nextAvatar = (u.avatarUrl != null && u.avatarUrl!.trim().isNotEmpty)
+          ? u.avatarUrl!.trim()
+          : prev?.avatarUrl;
+      final merged = User(
+        userId: u.userId,
+        nickname: nextNick,
+        avatarUrl: nextAvatar,
+      );
+      _users[u.userId] = merged;
       if (_contacts.containsKey(u.userId)) {
-        _contacts[u.userId] = u;
+        _contacts[u.userId] = merged;
       }
       // 同步刷新单聊会话名称与头像
       final conv = _conversations[u.userId];
@@ -1172,8 +1204,8 @@ class EmDataLayer {
           lastMessageAt: conv.lastMessageAt,
           isPinned: conv.isPinned,
           isMuted: conv.isMuted,
-          name: u.nickname ?? conv.name,
-          avatarUrl: u.avatarUrl ?? conv.avatarUrl,
+          name: merged.nickname ?? conv.name,
+          avatarUrl: merged.avatarUrl ?? conv.avatarUrl,
         );
       }
     }
@@ -1184,19 +1216,27 @@ class EmDataLayer {
     _notifyConversations();
   }
 
-  /// 调用宿主提供的 [provider] 批量补齐缺失用户资料
+  /// 调用宿主提供的 [provider]（或回退 [fallbackFetcher]）批量补齐缺失用户资料
   Future<void> ensureUsers(
     Iterable<String> userIds,
-    EmUserProvider? provider,
-  ) async {
-    if (provider == null) return;
-    final missing = userIds
-        .where((id) => id.isNotEmpty && !_users.containsKey(id))
-        .toSet()
-        .toList();
+    EmUserProvider? provider, {
+    Future<List<User>> Function(List<String> userIds)? fallbackFetcher,
+  }) async {
+    final fetcher = provider ?? fallbackFetcher;
+    if (fetcher == null) return;
+    // 筛选尚未拥有完整资料且未在拉取中的 userId，去重后批量查询
+    final missing = userIds.where(needsUserProfile).toSet().toList();
     if (missing.isEmpty) return;
-    final fetched = await provider(missing);
-    upsertUsers(fetched);
+    _inflightUserIds.addAll(missing);
+    _attemptedUserIds.addAll(missing);
+    try {
+      final fetched = await fetcher(missing);
+      if (fetched.isNotEmpty) {
+        upsertUsers(fetched);
+      }
+    } finally {
+      _inflightUserIds.removeAll(missing);
+    }
   }
 
   // ==================== 清空 ====================
@@ -1213,6 +1253,8 @@ class EmDataLayer {
     _groups.clear();
     _groupMembers.clear();
     _users.clear();
+    _inflightUserIds.clear();
+    _attemptedUserIds.clear();
     _pinnedByConv.clear();
     _reactionsByMsg.clear();
     _threadsById.clear();

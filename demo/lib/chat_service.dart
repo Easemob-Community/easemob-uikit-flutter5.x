@@ -256,6 +256,40 @@ class AppServerService {
     );
   }
 
+  /// 供 `EmKitConfig.userProvider` 调用：按 userId 列表从 AppServer 补齐用户昵称与头像
+  Future<List<User>> fetchUserProfiles(List<String> userIds) async {
+    final results = <User>[];
+    final me = currentProfile;
+    for (final uid in userIds.toSet()) {
+      if (uid.isEmpty) continue;
+      // 当前登录用户优先直接复用已登录资料
+      if (me != null && me.userId == uid) {
+        results.add(
+          User(
+            userId: me.userId,
+            nickname: me.nickname,
+            avatarUrl: me.avatarUrl.isNotEmpty ? me.avatarUrl : null,
+          ),
+        );
+        continue;
+      }
+      // 通过 `/api/users/search` 精确匹配对端资料（兼容未登录或网络异常）
+      if (_sessionToken == null || _sessionToken!.isEmpty) continue;
+      try {
+        final candidates = await searchUsers(uid);
+        for (final u in candidates) {
+          if (u.userId == uid) {
+            results.add(u);
+            break;
+          }
+        }
+      } catch (_) {
+        // 单条查询失败时忽略，避免影响其他用户资料补齐
+      }
+    }
+    return results;
+  }
+
   /// 清理本地 AppServer 会话态
   void logout() {
     _sessionToken = null;

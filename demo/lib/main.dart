@@ -36,6 +36,7 @@ Future<void> main() async {
     em.ChatClient.getInstance,
     EmKitConfig(
       tokenProvider: AppServerService.instance.fetchToken,
+      userProvider: AppServerService.instance.fetchUserProfiles,
       navAdapter: FlutterNavAdapter(navigatorKey: appNavigatorKey),
       plugins: [
         EmReactionPlugin(),

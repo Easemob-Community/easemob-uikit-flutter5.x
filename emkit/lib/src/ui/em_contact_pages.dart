@@ -217,17 +217,19 @@ class _EmContactListPageState extends State<EmContactListPage> {
 
   /// 构建单个固定高度的好友列表项（右侧留白避免与字母索引栏重叠）。
   Widget _buildContactRow(BuildContext context, User user) {
-    final name = resolveContactDisplayName(user);
+    // 合并最新用户资料缓存，确保个人资料/好友头像更新后通讯录实时展示
+    final latestUser = _kit.dataLayer.getUser(user.userId) ?? user;
+    final name = resolveContactDisplayName(latestUser);
     return SizedBox(
       height: _kContactItemHeight,
       child: Material(
         color: EmColors.surface,
         child: InkWell(
-          key: Key('em_contact_${user.userId}'),
+          key: Key('em_contact_${latestUser.userId}'),
           onTap: () {
             Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => EmUserProfilePage(userId: user.userId),
+                builder: (_) => EmUserProfilePage(userId: latestUser.userId),
               ),
             );
           },
@@ -238,8 +240,8 @@ class _EmContactListPageState extends State<EmContactListPage> {
               children: [
                 EmAvatar(
                   name: name,
-                  seed: user.userId,
-                  avatarUrl: user.avatarUrl,
+                  seed: latestUser.userId,
+                  avatarUrl: latestUser.avatarUrl,
                   size: 42,
                   borderRadius: 11,
                 ),
@@ -259,10 +261,10 @@ class _EmContactListPageState extends State<EmContactListPage> {
                           color: EmColors.ink,
                         ),
                       ),
-                      if (name != user.userId) ...[
+                      if (name != latestUser.userId) ...[
                         const SizedBox(height: 2),
                         Text(
-                          user.userId,
+                          latestUser.userId,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(

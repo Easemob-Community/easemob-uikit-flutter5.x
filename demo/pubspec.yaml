@@ -1,7 +1,7 @@
 name: flutter_demo
 description: 环信 UIKit 5.x Flutter Demo（集成 emkit 与 server-demo）
 publish_to: none
-version: 0.3.0+6
+version: 0.3.2+7
 
 environment:
   sdk: '>=3.9.2 <4.0.0'

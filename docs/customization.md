@@ -58,12 +58,18 @@
 MaterialApp(
   theme: EmTheme.lightTheme().copyWith(
     colorScheme: EmTheme.lightTheme().colorScheme.copyWith(
-      primary: const Color(0xFF0E8A78), // 可替换为你的品牌主色
+      primary: const Color(0xFF2563EB), // 替换为品牌深海蓝
     ),
   ),
   // ...
 );
 ```
+
+#### 实拍效果对比（默认翡翠绿 vs 品牌深海蓝 `#2563EB` + 14px 圆角）
+
+| 默认翡翠绿主题（`#0E8A78`） | 品牌深海蓝主题（`#2563EB` + 14px 圆角） |
+| :---: | :---: |
+| <img src="images/06_chat.png" width="260" alt="默认翡翠绿聊天页" /> | <img src="images/custom/custom_01_theme_brand.png" width="260" alt="品牌深海蓝定制聊天页" /> |
 
 ### 2. 内置交互触发与呈现样式
 
@@ -135,6 +141,12 @@ EmKit.instance.registerActionsFilter<String>(
   },
 );
 ```
+
+#### 实拍效果对比（默认加号面板 vs 隐藏音视频并追加自定义业务按钮）
+
+| 默认加号面板 | 定制加号面板（隐藏音视频 + 追加发送订单/发起审批） |
+| :---: | :---: |
+| <img src="images/08_chat_plus.png" width="260" alt="默认加号面板" /> | <img src="images/custom/custom_02_plus_actions.png" width="260" alt="定制加号面板" /> |
 
 示例：定制消息长按菜单，仅保留复制、撤回、删除并修改删除文案：
 
@@ -275,6 +287,12 @@ EmKit.instance.registerSlot<Message>(
   },
 );
 ```
+
+#### 实拍效果对比（默认聊天页 vs 顶部业务横幅 + 气泡底部业务标签）
+
+| 默认聊天页 | 局部插槽定制（`chatBanner` + `messageBubbleBottom`） |
+| :---: | :---: |
+| <img src="images/06_chat.png" width="260" alt="默认聊天页" /> | <img src="images/custom/custom_03_slots.png" width="260" alt="局部插槽定制聊天页" /> |
 
 ### 2. 整页替换（`registerPage` + `PageIds`）
 
@@ -501,6 +519,12 @@ class LocationMapCardBubble extends StatelessWidget {
   }
 }
 ```
+
+#### 实拍效果对比（默认聊天页 vs 收发双方向位置静态地图卡片渲染器）
+
+| 默认聊天页 | 消息管道 + 全局位置静态地图卡片（收发双方向） |
+| :---: | :---: |
+| <img src="images/06_chat.png" width="260" alt="默认聊天页" /> | <img src="images/custom/custom_04_custom_renderer.png" width="260" alt="自定义位置静态地图卡片" /> |
 
 ---
 
