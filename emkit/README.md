@@ -16,7 +16,7 @@ dependencies:
   im_flutter_sdk: ^5.1.0
   emkit:
     git:
-      url: https://github.com/Easemob-Community/easemob-uikit-flutter5.x.git
+      url: https://github.com/Easemob-Community/easemob-kit-flutter5.x.git
       path: emkit
       ref: 0.2.4
 ```
